@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unlimited-SVG · Bild → SVG</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #3b5bdb; --accent-ink: #fff; --danger: #c92a2a; --code: #f1f0ec;
+    --checker-a: #ffffff; --checker-b: #ececea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --panel: #1d1d1b; --ink: #ecebe6; --muted: #9a9a93; --line: #2e2e2b;
+      --accent: #6d8bff; --accent-ink: #0b0b0a; --danger: #ff6b6b; --code: #232321;
+      --checker-a: #2a2a27; --checker-b: #232321;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .01em; }
+  header .hint { color: var(--muted); }
+  .spacer { flex: 1; }
+  .controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  label.ctl { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type=range] { width: 110px; accent-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; color: var(--ink); min-width: 2.2em; display: inline-block; }
+  button {
+    font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.danger { color: var(--danger); }
+  main {
+    flex: 1; min-height: 0; display: grid; gap: 16px; padding: 16px 20px;
+    grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr) 220px;
+  }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  }
+  .panel > .bar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 8px 12px; min-height: 47px;
+    border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px;
+  }
+  .panel > .bar b { color: var(--ink); font-weight: 600; }
+  .stage {
+    flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px;
+    background-color: var(--checker-a);
+    background-image:
+      linear-gradient(45deg, var(--checker-b) 25%, transparent 25%, transparent 75%, var(--checker-b) 75%),
+      linear-gradient(45deg, var(--checker-b) 25%, transparent 25%, transparent 75%, var(--checker-b) 75%);
+    background-size: 20px 20px; background-position: 0 0, 10px 10px;
+  }
+  .stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .stage.zoomable { position: relative; overflow: hidden; padding: 0; touch-action: none; cursor: grab; }
+  .stage.zoomable.panning { cursor: grabbing; }
+  .stage.white { background: #fff; }
+  .stage.zoomable img {
+    position: absolute; left: 0; top: 0; max-width: none; max-height: none;
+    transform-origin: 0 0; user-select: none; -webkit-user-drag: none; pointer-events: none;
+  }
+  .zoom { display: flex; align-items: center; gap: 4px; }
+  .zoom button { padding: 3px 8px; min-width: 28px; }
+  .zoom .num { min-width: 3.6em; text-align: right; color: var(--muted); }
+  #delta-stage { background: var(--panel); }
+  #delta-stage img { image-rendering: pixelated; }
+  .empty { color: var(--muted); text-align: center; padding: 24px; }
+  select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  .foot {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 12px;
+    border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; min-height: 31px;
+  }
+  .foot .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .foot .stats { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink); }
+  #input-stage img { image-rendering: auto; }
+  #input-stage.pixel img { image-rendering: pixelated; min-width: 50%; }
+  .drop {
+    border: 2px dashed var(--line); border-radius: 10px; padding: 32px; text-align: center;
+    color: var(--muted); max-width: 420px;
+  }
+  .drop kbd {
+    font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px;
+    border-radius: 4px; padding: 1px 5px; background: var(--panel); color: var(--ink);
+  }
+  body.dragging .drop, body.dragging #input-stage { outline: 2px solid var(--accent); outline-offset: -6px; }
+  .code { grid-column: 1 / span 3; }
+  pre {
+    margin: 0; flex: 1; overflow: auto; padding: 10px 12px; background: var(--code);
+    font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all;
+  }
+  .status { font-variant-numeric: tabular-nums; }
+  .status.err { color: var(--danger); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.run { background: var(--accent); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (max-width: 800px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 300px 300px 300px 220px; }
+    .code { grid-column: 1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Unlimited-SVG</h1>
+  <span class="hint">Bild einfügen (Strg+V), hineinziehen oder öffnen</span>
+  <span class="spacer"></span>
+  <div class="controls">
+    <label class="ctl" title="0 = deterministisch. Diagramme/Logos/Pixel-Art: 0–0.3 · Fotos: 0.5–0.8">
+      Temperatur <input id="temp" type="range" min="0" max="1" step="0.05" value="0"><span id="temp-v" class="num">0.00</span>
+    </label>
+    <label class="ctl" title="Kleine Bilder ohne Weichzeichnen hochskalieren (Nearest Neighbor)">
+      <input id="pixel" type="checkbox"> Pixel-Art scharf skalieren
+    </label>
+    <button id="open">Öffnen…</button>
+    <input id="file" type="file" accept="image/*" hidden>
+    <button id="run" class="primary" disabled>Konvertieren</button>
+    <button id="stop" class="danger" disabled>Stopp</button>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="bar"><b>Eingabe</b><span class="spacer"></span>
+      <label class="ctl" title="Weißer Hintergrund statt Schachbrettmuster"><input id="white-in" type="checkbox"> weiß</label></div>
+    <div id="input-stage" class="stage">
+      <div class="drop" id="drop">
+        <p>Bild hier mit <kbd>Strg</kbd>+<kbd>V</kbd> einfügen<br>oder per Drag &amp; Drop ablegen.</p>
+      </div>
+    </div>
+    <div class="foot"><span id="in-info"></span></div>
+  </section>
+
+  <section class="panel">
+    <div class="bar">
+      <b>Delta</b>
+      <select id="delta-mode" title="Darstellung der Unterschiede">
+        <option value="heat">Heatmap</option>
+        <option value="overlay">Überlagerung</option>
+        <option value="diff">Differenz</option>
+        <option value="input">nur Eingabe</option>
+        <option value="svg">nur SVG</option>
+      </select>
+      <span class="spacer"></span>
+      <span class="zoom" title="Mausrad: zoomen · Ziehen: verschieben · Doppelklick: einpassen">
+        <button id="dz-out" aria-label="Verkleinern">−</button>
+        <span id="dz-val" class="num">–</span>
+        <button id="dz-in" aria-label="Vergrößern">+</button>
+        <button id="dz-1" title="1 Pixel = 1 Bildschirmpixel">1:1</button>
+        <button id="dz-fit" title="Einpassen (Doppelklick)" aria-label="Einpassen">⤢</button>
+      </span>
+    </div>
+    <div id="delta-stage" class="stage zoomable"><div class="empty">Der Vergleich erscheint, sobald ein SVG erzeugt wird.<br>Gezeigt wird nur der Bereich mit Inhalt.</div></div>
+    <div class="foot"><span id="delta-legend"></span><span id="delta-info" class="stats"></span></div>
+  </section>
+
+  <section class="panel">
+    <div class="bar">
+      <b>SVG</b>
+      <span class="spacer"></span>
+      <label class="ctl" title="Weißer Hintergrund statt Schachbrettmuster"><input id="white-bg" type="checkbox"> weiß</label>
+      <span class="zoom" title="Mausrad: zoomen · Ziehen: verschieben · Doppelklick: einpassen">
+        <button id="z-out" aria-label="Verkleinern">−</button>
+        <span id="z-val" class="num">–</span>
+        <button id="z-in" aria-label="Vergrößern">+</button>
+        <button id="z-1" title="Originalgröße (1 SVG-Einheit = 1 Pixel)">1:1</button>
+        <button id="z-fit" title="Einpassen (Doppelklick)" aria-label="Einpassen">⤢</button>
+      </span>
+      <button id="copy" disabled>Kopieren</button>
+      <button id="save" disabled>Speichern</button>
+    </div>
+    <div id="output-stage" class="stage zoomable"></div>
+    <div class="foot"><span class="dot" id="dot"></span><span id="status" class="status">bereit</span></div>
+  </section>
+
+  <section class="panel code">
+    <div class="bar"><b>Quelltext</b><span id="code-info"></span></div>
+    <pre id="code"></pre>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const MAX_SIDE = 2048;          // model input: long edge 2048 (server pads to 2048x2048)
+const PIXEL_AUTO_LIMIT = 256;   // auto-enable sharp upscaling for tiny images
+
+let sourceBitmap = null;        // ImageBitmap of the current input
+let sourceName = "bild";
+let controller = null;
+let svgText = "";
+let renderTimer = 0;
+let outUrl = null;
+
+$("temp").addEventListener("input", () => $("temp-v").textContent = (+$("temp").value).toFixed(2));
+$("open").onclick = () => $("file").click();
+$("file").onchange = (e) => { if (e.target.files[0]) loadBlob(e.target.files[0]); e.target.value = ""; };
+$("run").onclick = () => convert();
+$("stop").onclick = () => controller && controller.abort();
+$("pixel").onchange = () => $("input-stage").classList.toggle("pixel", $("pixel").checked);
+
+document.addEventListener("paste", (e) => {
+  for (const item of e.clipboardData?.items ?? []) {
+    if (item.kind === "file" && item.type.startsWith("image/")) {
+      e.preventDefault();
+      loadBlob(item.getAsFile(), "eingefuegt");
+      return;
+    }
+  }
+});
+let dragDepth = 0;
+document.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+  const f = [...(e.dataTransfer?.files ?? [])].find((f) => f.type.startsWith("image/"));
+  if (f) loadBlob(f);
+});
+
+async function loadBlob(blob, name) {
+  try {
+    sourceBitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
+  } catch {
+    setStatus("Bild konnte nicht gelesen werden", true);
+    return;
+  }
+  sourceName = (name || blob.name || "bild").replace(/\.[^.]+$/, "");
+  const { width: w, height: h } = sourceBitmap;
+  const img = new Image();
+  img.src = URL.createObjectURL(blob);
+  $("input-stage").replaceChildren(img);
+  const small = Math.max(w, h) <= PIXEL_AUTO_LIMIT;
+  $("pixel").checked = small;
+  $("input-stage").classList.toggle("pixel", small);
+  $("in-info").textContent = `${w} × ${h} px`;
+  $("run").disabled = false;
+  convert();
+}
+
+// Flatten alpha onto white and scale the long edge to 2048 (nearest neighbour for pixel art).
+async function prepareImage() {
+  const { width: w, height: h } = sourceBitmap;
+  const scale = MAX_SIDE / Math.max(w, h);
+  const pixel = $("pixel").checked;
+  // smooth images are only downscaled here; upscaling happens on the server (bicubic, as in the reference)
+  const s = pixel ? scale : Math.min(1, scale);
+  const W = Math.max(1, Math.round(w * s)), H = Math.max(1, Math.round(h * s));
+  const canvas = new OffscreenCanvas(W, H);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = !pixel;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(sourceBitmap, 0, 0, W, H);
+  return canvas.convertToBlob({ type: "image/png" });
+}
+
+async function convert() {
+  if (!sourceBitmap) return;
+  if (controller) controller.abort();
+  controller = new AbortController();
+  const myController = controller;
+  svgText = "";
+  finalSvg = null;
+  $("code").textContent = "";
+  $("code-info").textContent = "";
+  $("output-stage").replaceChildren();
+  outZoom.clear();
+  clearDelta();
+  setButtons(true);
+  setStatus("Bild wird vorbereitet …");
+
+  const t0 = performance.now();
+  let summary = null;
+  try {
+    const body = await prepareImage();
+    const temp = (+$("temp").value).toFixed(2);
+    const res = await fetch(`/api/convert?temperature=${temp}`, {
+      method: "POST", body, headers: { "Content-Type": "image/png" }, signal: myController.signal,
+    });
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    setStatus("Bild wird kodiert …");
+
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = "", nChunks = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.status === "queued") setStatus("wartet auf vorherige Anfrage …");
+        if (typeof msg.t === "string") {
+          svgText += msg.t; nChunks++;
+          $("code").textContent = svgText;
+          const sec = (performance.now() - t0) / 1000;
+          setStatus(`erzeugt … ${(svgText.length / 1024).toFixed(1)} KB · ${sec.toFixed(1)} s`);
+          scheduleRender();
+        }
+        if (msg.error) throw new Error(msg.error);
+        if (msg.done) summary = msg;
+      }
+    }
+  } catch (err) {
+    if (err.name === "AbortError") {
+      setStatus("abgebrochen");
+    } else {
+      setStatus("Fehler: " + err.message, true);
+    }
+  } finally {
+    if (controller === myController) {
+      controller = null;
+      setButtons(false);
+    }
+  }
+  finalSvg = null;
+  render(true);
+  if (summary) {
+    const total = (performance.now() - t0) / 1000;
+    let note = summary.complete ? "" : " · unvollständig (Token-Limit)";
+    if (!finalSvg) note += " · kein gültiges SVG";
+    else if (finalSvg.repaired) note += " · fehlerhaftes Markup repariert";
+    setStatus(`fertig in ${total.toFixed(1)} s${note}`, !summary.complete || !finalSvg);
+    $("code-info").textContent =
+      `${summary.tokens} Tokens · ${summary.tokens_per_second.toFixed(0)} Tokens/s · ` +
+      `Bild ${summary.prompt_seconds.toFixed(2)} s · ${(svgText.length / 1024).toFixed(1)} KB`;
+  }
+}
+
+function scheduleRender() {
+  if (renderTimer) return;
+  renderTimer = setTimeout(() => { renderTimer = 0; render(false); }, 250);
+}
+
+// Extract the <svg> element; while streaming, cut at the last complete tag and close open elements.
+function extractSvg(text, final) {
+  const start = text.indexOf("<svg");
+  if (start < 0) return null;
+  let s = text.slice(start);
+  const end = s.indexOf("</svg>");
+  if (end >= 0) return s.slice(0, end + 6);
+  if (final && !s.length) return null;
+  s = s.slice(0, s.lastIndexOf(">") + 1);
+  const stack = [];
+  for (const m of s.matchAll(/<(\/?)([a-zA-Z][\w:.-]*)[^>]*?(\/?)>/g)) {
+    if (m[1]) stack.pop();
+    else if (!m[3]) stack.push(m[2]);
+  }
+  while (stack.length) s += `</${stack.pop()}>`;
+  return s;
+}
+
+// Parse as XML; if the model produced malformed markup, let the (forgiving) HTML parser rebuild it.
+// Either way strip scripts/event handlers/foreign attributes so the saved file is clean.
+function cleanSvg(svg) {
+  let el = null, repaired = false;
+  const xml = new DOMParser().parseFromString(svg, "image/svg+xml");
+  if (!xml.querySelector("parsererror")) {
+    el = xml.documentElement;
+  } else {
+    const html = new DOMParser().parseFromString("<!doctype html><body>" + svg, "text/html");
+    el = html.body.querySelector("svg");
+    repaired = true;
+  }
+  if (!el) return null;
+  el.querySelectorAll("script, foreignObject").forEach((n) => n.remove());
+  for (const n of [el, ...el.querySelectorAll("*")]) {
+    for (const a of [...n.attributes]) {
+      const bad = !/^[A-Za-z_][\w:.-]*$/.test(a.name) || /^on/i.test(a.name) ||
+                  (/href$/i.test(a.name) && /^\s*javascript:/i.test(a.value));
+      if (bad) { n.removeAttribute(a.name); repaired = repaired || !/^on/i.test(a.name); }
+    }
+  }
+  if (!el.getAttribute("xmlns")) el.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  const out = new XMLSerializer().serializeToString(el);
+  if (new DOMParser().parseFromString(out, "image/svg+xml").querySelector("parsererror")) return null;
+  return { svg: out, repaired, size: svgSize(out) };
+}
+
+// Intrinsic size of the SVG: width/height attributes, else the viewBox, else a default.
+function svgSize(svg) {
+  const tag = (svg.match(/<svg\b[^>]*>/i) || [""])[0];
+  const attr = (n) => { const m = tag.match(new RegExp("\\s" + n + "\\s*=\\s*[\"']([^\"']*)[\"']", "i")); return m ? m[1] : null; };
+  const len = (v) => (v && /^\s*[\d.]+\s*(px)?\s*$/.test(v)) ? parseFloat(v) : NaN;
+  let w = len(attr("width")), h = len(attr("height"));
+  const vb = (attr("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const vbOk = vb.length === 4 && vb[2] > 0 && vb[3] > 0;
+  if (!(w > 0) && !(h > 0) && vbOk) { w = vb[2]; h = vb[3]; }
+  else if (!(w > 0) && h > 0) w = vbOk ? h * vb[2] / vb[3] : h;
+  else if (!(h > 0) && w > 0) h = vbOk ? w * vb[3] / vb[2] : w;
+  if (!(w > 0) || !(h > 0)) { w = 1024; h = 1024; }
+  return { w, h };
+}
+
+// ---- pan & zoom ---------------------------------------------------------------------------
+// The image is laid out at its zoomed size (not CSS-scaled), so the browser re-rasterises a
+// vector graphic at every zoom level and it stays sharp. Used for the SVG and the delta view.
+const MAX_PIXELS = 30000;          // longest edge of the rendered image at maximum zoom
+
+function makeZoomable(stage, prefix) {
+  const view = { w: 0, h: 0, s: 1, x: 0, y: 0, fitted: true };
+  const img = () => stage.querySelector("img");
+
+  function fitScale() {
+    const pad = 16;
+    return Math.max(1e-3, Math.min((stage.clientWidth - 2 * pad) / view.w, (stage.clientHeight - 2 * pad) / view.h));
+  }
+  function clampScale(s) {
+    const lo = fitScale() * 0.1, hi = Math.min(64, MAX_PIXELS / Math.max(view.w, view.h));
+    return Math.min(Math.max(s, lo), Math.max(hi, lo));
+  }
+  function apply() {
+    const el = img();
+    if (el && view.w) {
+      if (view.fitted) {
+        view.s = fitScale();
+        view.x = (stage.clientWidth - view.w * view.s) / 2;
+        view.y = (stage.clientHeight - view.h * view.s) / 2;
+      }
+      el.style.width = view.w * view.s + "px";
+      el.style.height = view.h * view.s + "px";
+      el.style.transform = `translate(${view.x}px, ${view.y}px)`;
+    }
+    const has = !!el && view.w > 0;
+    $(prefix + "-val").textContent = has ? Math.round(view.s * 100) + " %" : "–";
+    for (const id of ["-out", "-in", "-1", "-fit"]) $(prefix + id).disabled = !has;
+  }
+  // zoom by factor f around the stage point (px, py)
+  function zoomAt(f, px, py) {
+    if (!img() || !view.w) return;
+    const s = clampScale(view.s * f);
+    f = s / view.s;
+    view.x = px - (px - view.x) * f;
+    view.y = py - (py - view.y) * f;
+    view.s = s;
+    view.fitted = false;
+    apply();
+  }
+  const fit = () => { view.fitted = true; apply(); };
+  const center = () => [stage.clientWidth / 2, stage.clientHeight / 2];
+  const localPoint = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+  stage.addEventListener("wheel", (e) => {
+    if (!img()) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? stage.clientHeight : 1;
+    const dy = e.deltaY * unit;
+    // trackpad pan (two fingers, no Ctrl) vs. mouse wheel / pinch (ctrlKey) zoom
+    if (!e.ctrlKey && e.deltaMode === 0 && Math.abs(e.deltaX) > 0 && Math.abs(dy) < 50) {
+      view.x -= e.deltaX; view.y -= dy; view.fitted = false; apply(); return;
+    }
+    zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), ...localPoint(e));
+  }, { passive: false });
+
+  const pointers = new Map();
+  let gesture = null;
+  stage.addEventListener("pointerdown", (e) => {
+    if (!img() || (e.pointerType === "mouse" && e.button !== 0)) return;
+    stage.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, localPoint(e));
+    stage.classList.add("panning");
+    gesture = null;
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId), cur = localPoint(e);
+    pointers.set(e.pointerId, cur);
+    if (pointers.size === 1) {
+      view.x += cur[0] - prev[0]; view.y += cur[1] - prev[1];
+      view.fitted = false;
+      apply();
+      return;
+    }
+    const [a, b] = [...pointers.values()];
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (gesture) {
+      view.x += mid[0] - gesture.mid[0]; view.y += mid[1] - gesture.mid[1];
+      view.fitted = false;
+      zoomAt(dist / Math.max(gesture.dist, 1), ...mid);
+    }
+    gesture = { mid, dist };
+  });
+  const endPointer = (e) => {
+    pointers.delete(e.pointerId);
+    gesture = null;
+    if (!pointers.size) stage.classList.remove("panning");
+  };
+  stage.addEventListener("pointerup", endPointer);
+  stage.addEventListener("pointercancel", endPointer);
+  stage.addEventListener("dblclick", fit);
+
+  $(prefix + "-in").onclick = () => zoomAt(1.5, ...center());
+  $(prefix + "-out").onclick = () => zoomAt(1 / 1.5, ...center());
+  $(prefix + "-1").onclick = () => zoomAt(1 / view.s, ...center());
+  $(prefix + "-fit").onclick = fit;
+  new ResizeObserver(apply).observe(stage);
+  apply();
+
+  return {
+    // show new content of intrinsic size w×h; the current pan/zoom is kept unless still "fitted"
+    show(el, w, h) {
+      el.draggable = false;
+      view.w = w; view.h = h;
+      stage.replaceChildren(el);
+      apply();
+    },
+    // remove content and fit the next one
+    clear(placeholder) {
+      view.fitted = true; view.w = 0;
+      stage.replaceChildren(...(placeholder ? [placeholder] : []));
+      apply();
+    },
+  };
+}
+const outZoom = makeZoomable($("output-stage"), "z");
+const deltaZoom = makeZoomable($("delta-stage"), "dz");
+
+// ---- delta view ------------------------------------------------------------------------------
+// Input and rendered SVG are rasterised on a common grid, cropped to the bounding box of the
+// content (everything that is not white in either image) and the difference is visualised.
+// The model sees the input contained and centred in a square (ImageOps.pad), so the input is
+// placed the same way inside the SVG frame.
+const DELTA_SIDE = 1024;           // long edge of the comparison grid
+const DELTA_NOISE = 24;            // channel difference below this counts as equal
+const deltaPlaceholder = $("delta-stage").firstElementChild;
+let deltaGen = 0, deltaBusy = false, deltaPending = null, deltaData = null, deltaUrl = null;
+
+const LEGENDS = {
+  heat: `<span><i class="sw" style="background:#e03131"></i>fehlt im SVG</span>
+         <span><i class="sw" style="background:#1c7ed6"></i>zusätzlich im SVG</span>
+         <span><i class="sw" style="background:#f59f00"></i>andere Farbe</span>`,
+  overlay: `<span><i class="sw" style="background:#00c8c8"></i>nur Eingabe</span>
+            <span><i class="sw" style="background:#e03131"></i>nur SVG</span>
+            <span>grau = deckungsgleich</span>`,
+  diff: `<span>|Eingabe − SVG| je Kanal, 4× verstärkt · schwarz = gleich</span>`,
+  input: `<span>Eingabe im Ausschnitt</span>`,
+  svg: `<span>SVG im Ausschnitt</span>`,
+};
+
+function clearDelta() {
+  deltaGen++;
+  deltaPending = null;
+  deltaData = null;
+  deltaZoom.clear(deltaPlaceholder);
+  $("delta-info").textContent = "";
+  $("delta-legend").innerHTML = "";
+}
+function scheduleDelta(img, size) {
+  deltaPending = { img, size, gen: deltaGen };
+  if (!deltaBusy) runDelta();
+}
+async function runDelta() {
+  deltaBusy = true;
+  while (deltaPending) {
+    const job = deltaPending;
+    deltaPending = null;
+    try {
+      await job.img.decode();
+      if (job.gen === deltaGen) computeDelta(job.img, job.size);
+      if (job.gen === deltaGen) await drawDelta();
+    } catch (e) {
+      // the image was replaced before it finished loading; the next job takes over
+    }
+  }
+  deltaBusy = false;
+}
+
+function computeDelta(svgImg, size) {
+  const k = DELTA_SIDE / Math.max(size.w, size.h);
+  const W = Math.max(1, Math.round(size.w * k)), H = Math.max(1, Math.round(size.h * k));
+  const sw = sourceBitmap.width, sh = sourceBitmap.height;
+  const c = Math.min(W / sw, H / sh);
+  const iw = Math.max(1, Math.round(sw * c)), ih = Math.max(1, Math.round(sh * c));
+  const ix = Math.floor((W - iw) / 2), iy = Math.floor((H - ih) / 2);
+
+  const raster = (draw, smooth) => {
+    const cv = new OffscreenCanvas(iw, ih), ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, iw, ih);
+    ctx.imageSmoothingEnabled = smooth;
+    ctx.imageSmoothingQuality = "high";
+    draw(ctx);
+    return ctx.getImageData(0, 0, iw, ih).data;
+  };
+  const A = raster((ctx) => ctx.drawImage(sourceBitmap, 0, 0, iw, ih), !$("pixel").checked);
+  const B = raster((ctx) => ctx.drawImage(svgImg, -ix, -iy, W, H), true);
+
+  // bounding box of everything that is not (almost) white in either image
+  let x0 = iw, y0 = ih, x1 = -1, y1 = -1;
+  for (let y = 0, i = 0; y < ih; y++) {
+    for (let x = 0; x < iw; x++, i += 4) {
+      if (Math.min(A[i], A[i + 1], A[i + 2], B[i], B[i + 1], B[i + 2]) < 245) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) { x0 = 0; y0 = 0; x1 = iw - 1; y1 = ih - 1; }
+  const m = Math.round(Math.max(iw, ih) * 0.02);
+  x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m);
+  x1 = Math.min(iw - 1, x1 + m); y1 = Math.min(ih - 1, y1 + m);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+
+  // crop both, collect statistics
+  const a = new Uint8ClampedArray(cw * ch * 4), b = new Uint8ClampedArray(cw * ch * 4);
+  let sum = 0, changed = 0;
+  for (let y = 0; y < ch; y++) {
+    const src = ((y + y0) * iw + x0) * 4, len = cw * 4, dst = y * len;
+    a.set(A.subarray(src, src + len), dst);
+    b.set(B.subarray(src, src + len), dst);
+  }
+  for (let i = 0; i < a.length; i += 4) {
+    const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+    sum += d;
+    if (d > DELTA_NOISE) changed++;
+  }
+  const n = cw * ch;
+  // size of the crop in input pixels, for the info line
+  const toSrc = sw / iw;
+  deltaData = {
+    a, b, cw, ch,
+    mean: sum / n / 255, changed: changed / n,
+    srcW: Math.round(cw * toSrc), srcH: Math.round(ch * toSrc),
+  };
+}
+
+async function drawDelta() {
+  if (!deltaData) return;
+  const { a, b, cw, ch } = deltaData;
+  const mode = $("delta-mode").value;
+  const out = new ImageData(cw, ch), o = out.data;
+  const lum = (p, i) => 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+  for (let i = 0; i < o.length; i += 4) {
+    let r, g, bl;
+    if (mode === "heat") {
+      // faded input as context, coloured by kind of difference
+      const la = lum(a, i), lb = lum(b, i);
+      const base = 255 - (255 - la) * 0.3;
+      r = g = bl = base;
+      const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+      if (d > DELTA_NOISE) {
+        const t = Math.min(1, (d - DELTA_NOISE) / 80) * 0.85 + 0.15;
+        const dl = lb - la;
+        const [cr, cg, cb] = Math.abs(dl) < d * 0.5 ? [245, 159, 0] : dl > 0 ? [224, 49, 49] : [28, 126, 214];
+        r = base + (cr - base) * t; g = base + (cg - base) * t; bl = base + (cb - base) * t;
+      }
+    } else if (mode === "overlay") {
+      // red channel from the input, green/blue from the SVG: equal = grey, offsets show as colour fringes
+      r = lum(a, i); g = bl = lum(b, i);
+    } else if (mode === "diff") {
+      r = Math.abs(a[i] - b[i]) * 4; g = Math.abs(a[i + 1] - b[i + 1]) * 4; bl = Math.abs(a[i + 2] - b[i + 2]) * 4;
+    } else {
+      const p = mode === "input" ? a : b;
+      r = p[i]; g = p[i + 1]; bl = p[i + 2];
+    }
+    o[i] = r; o[i + 1] = g; o[i + 2] = bl; o[i + 3] = 255;
+  }
+  const cv = new OffscreenCanvas(cw, ch);
+  cv.getContext("2d").putImageData(out, 0, 0);
+  const blob = await cv.convertToBlob({ type: "image/png" });
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.alt = "Delta";
+  img.src = url;
+  await img.decode().catch(() => {});
+  if (deltaData === null) { URL.revokeObjectURL(url); return; }
+  if (deltaUrl) URL.revokeObjectURL(deltaUrl);
+  deltaUrl = url;
+  deltaZoom.show(img, cw, ch);
+  $("delta-legend").innerHTML = LEGENDS[mode];
+  $("delta-info").textContent =
+    `Ø ${(deltaData.mean * 100).toFixed(1)} % · ${(deltaData.changed * 100).toFixed(1)} % der Pixel abweichend · ` +
+    `Ausschnitt ${deltaData.srcW} × ${deltaData.srcH} px`;
+}
+$("delta-mode").value = localStorage.getItem("usvg-delta-mode") || "heat";
+$("delta-mode").onchange = () => {
+  localStorage.setItem("usvg-delta-mode", $("delta-mode").value);
+  drawDelta();
+};
+
+// optional white background behind input and SVG (each remembered in the browser)
+for (const [box, target, key] of [["white-in", "input-stage", "usvg-white-in"], ["white-bg", "output-stage", "usvg-white-bg"]]) {
+  const cb = $(box), el = $(target);
+  cb.checked = localStorage.getItem(key) === "1";
+  el.classList.toggle("white", cb.checked);
+  cb.onchange = () => {
+    el.classList.toggle("white", cb.checked);
+    localStorage.setItem(key, cb.checked ? "1" : "0");
+  };
+}
+
+let finalSvg = null;
+function render(final) {
+  const raw = extractSvg(svgText, final);
+  if (!raw) return;
+  const res = cleanSvg(raw);
+  if (!res) return; // keep the last good preview
+  // rendered as <img>: nothing inside model output can run
+  if (outUrl) URL.revokeObjectURL(outUrl);
+  outUrl = URL.createObjectURL(new Blob([res.svg], { type: "image/svg+xml" }));
+  const img = new Image();
+  img.src = outUrl;
+  img.alt = "SVG-Ergebnis";
+  outZoom.show(img, res.size.w, res.size.h);
+  scheduleDelta(img, res.size);
+  if (final) {
+    finalSvg = res;
+    $("copy").disabled = false;
+    $("save").disabled = false;
+  }
+}
+
+$("copy").onclick = async () => {
+  if (!finalSvg) return;
+  await navigator.clipboard.writeText(finalSvg.svg);
+  setStatus("SVG in die Zwischenablage kopiert");
+};
+$("save").onclick = () => {
+  if (!finalSvg) return;
+  const svg = finalSvg.svg;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  a.download = `${sourceName}.svg`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+function setButtons(running) {
+  $("run").disabled = running || !sourceBitmap;
+  $("stop").disabled = !running;
+  $("dot").classList.toggle("run", running);
+  if (running) { $("copy").disabled = true; $("save").disabled = true; }
+}
+function setStatus(text, isErr = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("err", isErr);
+}
+</script>
+</body>
+</html>

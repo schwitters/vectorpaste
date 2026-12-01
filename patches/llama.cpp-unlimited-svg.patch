@@ -1,0 +1,189 @@
+diff --git a/conversion/__init__.py b/conversion/__init__.py
+index 87624f6..19b7b11 100644
+--- a/conversion/__init__.py
++++ b/conversion/__init__.py
+@@ -340,6 +340,7 @@ TEXT_MODEL_MAP: dict[str, str] = {
+     "UMT5Model": "t5",
+     "UltravoxModel": "ultravox",
+     "UnlimitedOCRForCausalLM": "deepseek",
++    "UnlimitedSVGForCausalLM": "deepseek",
+     "VibeVoiceAsrForConditionalGeneration": "vibevoice_asr",
+     "VLlama3ForCausalLM": "llama",
+     "VllmDecision2Model": "vllm_decision2",
+@@ -459,6 +460,7 @@ MMPROJ_MODEL_MAP: dict[str, str] = {
+     "Step3p7ForConditionalGeneration": "step3",
+     "UltravoxModel": "ultravox",
+     "UnlimitedOCRForCausalLM": "deepseek",
++    "UnlimitedSVGForCausalLM": "deepseek",
+     "VibeVoiceAsrForConditionalGeneration": "vibevoice_asr",
+     "VoxtralForConditionalGeneration": "ultravox",
+     "VoxtralRealtimeForConditionalGeneration": "ultravox",
+diff --git a/conversion/base.py b/conversion/base.py
+index 89e7c32..24dc614 100644
+--- a/conversion/base.py
++++ b/conversion/base.py
+@@ -2441,6 +2441,9 @@ class TextModel(ModelBase):
+         if chkhsh == "877081d19cf6996e2c4ff0e1236341e9b7bde288f5311a56a937f0afbbb3aeb5":
+             # ref: https://huggingface.co/deepseek-ai/DeepSeek-V3
+             res = "deepseek-v3"
++        if chkhsh == "7f0463bbb5a33ce3e20983eff074bf0ae17c91561b5eefbc634c0d788fbad328":
++            # ref: https://huggingface.co/baidu/Unlimited-SVG (deepseek-v3 pre-tokenizer + SVG tokens)
++            res = "deepseek-v3"
+         if chkhsh == "b3f499bb4255f8ca19fccd664443283318f2fd2414d5e0b040fbdd0cc195d6c5":
+             # ref: https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B
+             res = "deepseek-r1-qwen"
+diff --git a/conversion/deepseek.py b/conversion/deepseek.py
+index 733a5e5..2816299 100644
+--- a/conversion/deepseek.py
++++ b/conversion/deepseek.py
+@@ -47,7 +47,7 @@ class DeepseekOCRVisionModel(MmprojModel):
+         # @bluebread: there's no window_size in config but just add it here anyway
+         self.gguf_writer.add_vision_window_size(self.hparams.get("window_size", 14))
+ 
+-        self.gguf_writer.add_vision_preproc_min_tiles(2)
++        self.gguf_writer.add_vision_preproc_min_tiles(min(2, self.preproc_max_tiles))
+         self.gguf_writer.add_vision_preproc_max_tiles(self.preproc_max_tiles)
+ 
+         # SAM configuration
+@@ -106,6 +106,18 @@ class UnlimitedOCRVisionModel(DeepseekOCRVisionModel):
+     preproc_max_tiles = 32
+ 
+ 
++@ModelBase.register("UnlimitedSVGForCausalLM")
++@ModelBase.example("baidu/Unlimited-SVG")
++class UnlimitedSVGVisionModel(DeepseekOCRVisionModel):
++    # single 2048x2048 global view, no local tiles
++    global_image_size = 2048
++    preproc_max_tiles = 0
++
++    def set_gguf_parameters(self):
++        super().set_gguf_parameters()
++        self.gguf_writer.add_vision_preproc_image_size(self.global_image_size)
++
++
+ @ModelBase.register("DeepseekOCR2ForCausalLM")
+ @ModelBase.example("deepseek-ai/DeepSeek-OCR-2")
+ class DeepseekOCR2VisionModel(DeepseekOCRVisionModel):
+@@ -227,6 +239,7 @@ class DeepseekModel(TextModel):
+     "DeepseekV3ForCausalLM",
+     "DeepseekOCRForCausalLM",
+     "UnlimitedOCRForCausalLM",
++    "UnlimitedSVGForCausalLM",
+     "KimiVLForConditionalGeneration",
+     "KimiK25ForConditionalGeneration",
+     "YoutuForCausalLM",
+@@ -253,7 +266,7 @@ class DeepseekV2Model(TextModel):
+         self.origin_hf_arch = hparams.get('architectures', [None])[0]
+ 
+         # special handling for Deepseek OCR
+-        if self.origin_hf_arch in ("DeepseekOCRForCausalLM", "DeepseekOCR2ForCausalLM", "UnlimitedOCRForCausalLM"):
++        if self.origin_hf_arch in ("DeepseekOCRForCausalLM", "DeepseekOCR2ForCausalLM", "UnlimitedOCRForCausalLM", "UnlimitedSVGForCausalLM"):
+             self.model_arch = gguf.MODEL_ARCH.DEEPSEEK2OCR
+             self.gguf_writer.arch = gguf.MODEL_ARCH_NAMES[self.model_arch]
+             self.gguf_writer.add_architecture()
+diff --git a/tools/mtmd/models/deepseekocr.cpp b/tools/mtmd/models/deepseekocr.cpp
+index af69c03..52d8034 100644
+--- a/tools/mtmd/models/deepseekocr.cpp
++++ b/tools/mtmd/models/deepseekocr.cpp
+@@ -191,6 +191,55 @@ ggml_tensor * mtmd_graph_deepseekocr::build_sam(ggml_tensor * inp_raw) {
+             V = ggml_view_3d(ctx0, cur, n_embd, W * H, B, cur->nb[2], cur->nb[3], 2 * cur->nb[1]);
+             V = ggml_reshape_4d(ctx0, ggml_cont(ctx0, V), d_heads, n_heads, W * H, B);
+ 
++            const float scale = 1.0f / sqrtf(static_cast<float>(d_heads));
++
++            // Large global views (e.g. Unlimited-SVG at 2048px -> 128x128 = 16384 positions) would need a
++            // dense [W*H, W*H, n_heads] rel-pos bias (~13 GB in f32). Process the queries in blocks of image
++            // rows instead, so only a [W*H, W*rows, n_heads] slice of the bias exists at any time.
++            if (hparams.is_global_attn(il) && W * H > 64 * 64 && B == 1) {
++                const int64_t rows_per_chunk = std::max<int64_t>(1, 1024 / W);
++
++                ggml_tensor * rw_tab = get_rel_pos(ctx0, layer.rel_pos_w, indices, W, W); // [C, W_k, W_q]
++                ggml_tensor * rh_tab = get_rel_pos(ctx0, layer.rel_pos_h, indices, H, H); // [C, H_k, H_q]
++
++                ggml_tensor * qr_all = ggml_permute(ctx0, Q, 0, 2, 1, 3);
++                qr_all = ggml_reshape_4d(ctx0, ggml_cont(ctx0, qr_all), d_heads, W, H, B * n_heads);
++
++                ggml_tensor * out = nullptr;
++                for (int64_t r0 = 0; r0 < H; r0 += rows_per_chunk) {
++                    const int64_t R = std::min<int64_t>(rows_per_chunk, H - r0);
++
++                    // queries of image rows [r0, r0 + R)
++                    ggml_tensor * qr_c = ggml_view_4d(ctx0, qr_all, d_heads, W, R, B * n_heads,
++                                                      qr_all->nb[1], qr_all->nb[2], qr_all->nb[3], r0 * qr_all->nb[2]);
++                    qr_c = ggml_cont(ctx0, qr_c);
++
++                    ggml_tensor * rw_c = ggml_mul_mat(ctx0, rw_tab,
++                                                      ggml_cont(ctx0, ggml_permute(ctx0, qr_c, 0, 2, 1, 3))); // [W_k, R, W_q, Bnh]
++                    rw_c = ggml_cont(ctx0, ggml_permute(ctx0, rw_c, 0, 2, 1, 3));                     // [W_k, W_q, R, Bnh]
++                    rw_c = ggml_reshape_4d(ctx0, rw_c, W, 1, W * R, n_heads * B);
++                    rw_c = ggml_repeat_4d(ctx0, rw_c, W, H, W * R, n_heads * B);
++
++                    ggml_tensor * rh_v = ggml_view_3d(ctx0, rh_tab, rh_tab->ne[0], H, R,
++                                                      rh_tab->nb[1], rh_tab->nb[2], r0 * rh_tab->nb[2]);
++                    ggml_tensor * rh_c = ggml_mul_mat(ctx0, ggml_cont(ctx0, rh_v), qr_c); // [H_k, W, R, Bnh]
++                    rh_c = ggml_reshape_4d(ctx0, rh_c, 1, H, W * R, n_heads * B);
++
++                    ggml_tensor * mask_c = ggml_add(ctx0, rw_c, rh_c); // [W_k, H_k, W*R, Bnh]
++                    mask_c = ggml_reshape_4d(ctx0, mask_c, W * H, W * R, n_heads, B);
++                    if (flash_attn_type == MTMD_FLASH_ATTN_TYPE_ENABLED) {
++                        mask_c = ggml_cast(ctx0, mask_c, GGML_TYPE_F16);
++                    }
++
++                    ggml_tensor * Q_c = ggml_view_4d(ctx0, Q, d_heads, n_heads, W * R, B,
++                                                     Q->nb[1], Q->nb[2], Q->nb[3], r0 * W * Q->nb[2]);
++
++                    ggml_tensor * o = build_attn(layer.o_w, layer.o_b, Q_c, K, V, mask_c, scale, il); // [n_embd, W*R]
++                    out = out ? ggml_concat(ctx0, out, o, 1) : o;
++                }
++                cur = ggml_reshape_4d(ctx0, ggml_cont(ctx0, out), n_embd, W, H, B);
++            } else {
++
+             ggml_tensor * mask;
+             ggml_tensor * rw;
+             ggml_tensor * rh;
+@@ -215,11 +264,10 @@ ggml_tensor * mtmd_graph_deepseekocr::build_sam(ggml_tensor * inp_raw) {
+                 mask = ggml_cast(ctx0, mask, GGML_TYPE_F16);
+             }
+ 
+-            const float scale = 1.0f / sqrtf(static_cast<float>(d_heads));
+-
+             cur = build_attn(layer.o_w, layer.o_b, Q, K, V, mask, scale,
+                              il); // [B, H*W, n_embd]
+             cur = ggml_reshape_4d(ctx0, ggml_cont(ctx0, cur), n_embd, W, H, B);
++            } // dense rel-pos attention
+         }
+ 
+         if (hparams.is_global_attn(il) == false) {
+diff --git a/tools/mtmd/mtmd-image.cpp b/tools/mtmd/mtmd-image.cpp
+index c69930f..031ae48 100644
+--- a/tools/mtmd/mtmd-image.cpp
++++ b/tools/mtmd/mtmd-image.cpp
+@@ -1670,7 +1670,7 @@ mtmd_image_preproc_out mtmd_image_preprocessor_deepseekocr::preprocess(const mtm
+     output.overview.add_viewsep = true;
+ 
+     // if this condition doesn't hold, the output is overview only, no tiles
+-    if (img_size.width > tile_size || img_size.height > tile_size) {
++    if (max_tiles > 0 && (img_size.width > tile_size || img_size.height > tile_size)) {
+         const float           aspect_ratio  = static_cast<float>(img_size.width) / img_size.height;
+         const auto            target_ratios = get_target_ratios();
+         const mtmd_image_size grid =
+diff --git a/tools/mtmd/mtmd-model.cpp b/tools/mtmd/mtmd-model.cpp
+index 508dfbe..732587f 100644
+--- a/tools/mtmd/mtmd-model.cpp
++++ b/tools/mtmd/mtmd-model.cpp
+@@ -1247,6 +1247,15 @@ struct mtmd_model_loader {
+                         // unlimited-ocr shares the v1 projector but tiles up to 32
+                         get_u32(KEY_PREPROC_MIN_TILES, hparams.preproc_min_tiles, false);
+                         get_u32(KEY_PREPROC_MAX_TILES, hparams.preproc_max_tiles, false);
++                        // unlimited-svg: larger global view (e.g. 2048) and no tiles (max_tiles = 0)
++                        {
++                            int global_size = 0;
++                            get_u32(KEY_PREPROC_IMAGE_SIZE, global_size, false);
++                            if (global_size > 0) {
++                                hparams.image_size        = global_size;
++                                hparams.warmup_image_size = global_size;
++                            }
++                        }
+                         GGML_ASSERT(hparams.preproc_min_tiles >= 0
+                                     && hparams.preproc_min_tiles <= hparams.preproc_max_tiles
+                                     && hparams.preproc_max_tiles <= 256);

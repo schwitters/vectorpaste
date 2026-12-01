@@ -1,0 +1,11 @@
+# build output
+/build*/
+# large local data: model weights, converted GGUF files, reference space, test artefacts
+/model/
+/gguf/
+/space/
+/test/
+# local Python environment for the GGUF conversion
+/.venv*/
+# obsolete: llama.cpp is fetched by CMake now
+/third_party/
