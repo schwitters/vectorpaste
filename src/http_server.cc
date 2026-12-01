@@ -1,0 +1,182 @@
+#include "http_server.h"
+
+#include <exception>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include <httplib.h>
+
+#include "api_messages.h"
+#include "image_decoder.h"
+#include "logging.h"
+#include "web_index.h"  // generated: kWebIndexHtml, kWebIndexHtmlSize
+
+namespace unlimited_svg {
+namespace {
+
+// Uploads larger than this are rejected (a 2048x2048 PNG is far smaller).
+constexpr std::size_t kMaxRequestBytes = 64U * 1024U * 1024U;
+// Worker threads; conversions are serialised by the engine anyway, the rest
+// serve the UI and status requests.
+constexpr std::size_t kWorkerThreads = 4;
+constexpr int kStatusBadRequest = 400;
+constexpr int kStatusInternalError = 500;
+
+constexpr std::string_view kJsonType = "application/json";
+constexpr std::string_view kNdjsonType = "application/x-ndjson";
+
+void SendJsonError(httplib::Response& response, int http_status,
+                   const Error& error) {
+  response.status = http_status;
+  std::string line = ErrorLine(error);
+  response.set_content(std::move(line), std::string(kJsonType));
+}
+
+std::string_view OutcomeName(ConversionOutcome outcome) {
+  switch (outcome) {
+    case ConversionOutcome::kComplete:
+      return "complete";
+    case ConversionOutcome::kTokenLimit:
+      return "stopped at the token limit";
+    case ConversionOutcome::kAborted:
+      return "aborted by the client";
+  }
+  return "ended";
+}
+
+std::optional<std::string> QueryParameter(const httplib::Request& request,
+                                          const std::string& name) {
+  if (!request.has_param(name)) return std::nullopt;
+  return request.get_param_value(name);
+}
+
+// Streams one conversion as NDJSON. Runs on a worker thread; owns its input.
+class ConversionStream {
+ public:
+  ConversionStream(SvgEngine& engine, RgbImage image, Temperature temperature)
+      : engine_(engine), image_(std::move(image)), temperature_(temperature) {}
+
+  // Content provider callback; produces the whole response in one call.
+  bool operator()(std::size_t /*offset*/, httplib::DataSink& sink) {
+    const auto write = [&sink](const std::string& line) {
+      return sink.write(line.data(), line.size());
+    };
+    if (!write(StatusLine(engine_.IsBusy()))) {
+      return false;
+    }
+    const auto summary = engine_.Convert(
+        image_, temperature_,
+        [&write](std::string_view piece) { return write(TextLine(piece)); });
+    if (summary.ok()) {
+      LogInfo("conversion " +
+              std::string(OutcomeName(summary.value().outcome)) + ": " +
+              std::to_string(summary.value().generated_tokens) + " tokens");
+      if (!write(SummaryLine(summary.value()))) {
+        LogDebug("client disconnected before the summary was sent");
+      }
+    } else {
+      LogError("conversion failed: " + summary.error().message());
+      if (!write(ErrorLine(summary.error()))) {
+        LogDebug("client disconnected before the error was sent");
+      }
+    }
+    sink.done();
+    return true;
+  }
+
+ private:
+  SvgEngine& engine_;
+  RgbImage image_;
+  Temperature temperature_;
+};
+
+void HandleConvert(SvgEngine& engine, const httplib::Request& request,
+                   httplib::Response& response) {
+  auto temperature =
+      ParseTemperatureParameter(QueryParameter(request, "temperature"));
+  if (!temperature.ok()) {
+    SendJsonError(response, kStatusBadRequest, temperature.error());
+    return;
+  }
+  auto image = DecodeImageOnWhite(request.body);
+  if (!image.ok()) {
+    LogWarning("rejected upload from " + request.remote_addr + ": " +
+               image.error().message());
+    SendJsonError(response, kStatusBadRequest, image.error());
+    return;
+  }
+  LogInfo("converting " + std::to_string(image.value().width) + "x" +
+          std::to_string(image.value().height) + " image for " +
+          request.remote_addr);
+  response.set_header("Cache-Control", "no-cache");
+  // httplib copies the provider; shared_ptr keeps the image alive once.
+  auto stream = std::make_shared<ConversionStream>(
+      engine, std::move(image).value(), temperature.value());
+  response.set_chunked_content_provider(
+      std::string(kNdjsonType),
+      [stream](std::size_t offset, httplib::DataSink& sink) {
+        return (*stream)(offset, sink);
+      });
+}
+
+void RegisterRoutes(httplib::Server& server, const ServerConfig& config,
+                    SvgEngine& engine) {
+  server.Get("/", [](const httplib::Request&, httplib::Response& response) {
+    response.set_content(reinterpret_cast<const char*>(kWebIndexHtml),
+                         kWebIndexHtmlSize, "text/html; charset=utf-8");
+  });
+  server.Get("/api/status", [&config, &engine](const httplib::Request&,
+                                               httplib::Response& response) {
+    response.set_content(
+        ServerStatusJson(config.model_path, engine.IsBusy(), config.max_tokens),
+        std::string(kJsonType));
+  });
+  server.Post("/api/convert",
+              [&engine](const httplib::Request& request,
+                        httplib::Response& response) {
+                HandleConvert(engine, request, response);
+              });
+  // System boundary: translate any exception from a handler into a 500.
+  server.set_exception_handler([](const httplib::Request& request,
+                                  httplib::Response& response,
+                                  const std::exception_ptr& exception) {
+    std::string what = "unknown exception";
+    try {
+      std::rethrow_exception(exception);
+    } catch (const std::exception& e) {
+      what = e.what();
+    } catch (...) {
+    }
+    LogError("unhandled exception in " + request.path + ": " + what);
+    SendJsonError(response, kStatusInternalError,
+                  Error(ErrorCode::kIoError, "internal server error"));
+  });
+}
+
+}  // namespace
+
+Status RunHttpServer(const ServerConfig& config, SvgEngine& engine) {
+  httplib::Server server;
+  server.set_payload_max_length(kMaxRequestBytes);
+  // httplib's API requires a raw pointer here; the server takes ownership.
+  server.new_task_queue = [] { return new httplib::ThreadPool(kWorkerThreads); };
+  RegisterRoutes(server, config, engine);
+
+  if (!server.bind_to_port(config.host, config.port)) {
+    return Error(ErrorCode::kIoError,
+                 "cannot listen on " + config.host + ":" +
+                     std::to_string(config.port) + " (port in use?)");
+  }
+  const std::string shown_host =
+      config.host == "0.0.0.0" ? "localhost" : config.host;
+  LogInfo("ready: open http://" + shown_host + ":" +
+          std::to_string(config.port) + "/ in your browser");
+  if (!server.listen_after_bind()) {
+    return Error(ErrorCode::kIoError, "HTTP server stopped unexpectedly");
+  }
+  return Status::Ok();
+}
+
+}  // namespace unlimited_svg

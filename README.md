@@ -1,158 +1,233 @@
-# Unlimited-SVG – lokale Weboberfläche (C++)
+# Unlimited-SVG – local web UI (C++)
 
-Kleiner C++-Server mit Weboberfläche: Rastergrafik einfügen (Strg+V, Drag & Drop oder Datei öffnen),
-das Modell [baidu/Unlimited-SVG](https://huggingface.co/baidu/Unlimited-SVG) erzeugt daraus ein SVG.
-Die Inferenz läuft über [llama.cpp](https://github.com/ggml-org/llama.cpp) (`libllama` + `libmtmd`).
-Python wird nur einmalig zum Umwandeln der Modellgewichte gebraucht.
+A small C++ server with a web UI: paste a raster image (Ctrl+V, drag & drop or open a file) and
+the model [baidu/Unlimited-SVG](https://huggingface.co/baidu/Unlimited-SVG) turns it into an SVG.
+Inference runs on [llama.cpp](https://github.com/ggml-org/llama.cpp) (`libllama` + `libmtmd`).
+Python is only needed once, to convert the model weights.
 
 ```
-Browser (web/index.html)                 unlimited-svg-server (C++)
-  Bild einfügen → Canvas                   cpp-httplib (HTTP, Windows/Linux/macOS)
-  Alpha auf Weiß, max. 2048 px ─ PNG ──►   stb_image → mtmd: 2048×2048-Gesamtansicht → 1024 Bild-Tokens
-  Live-Vorschau, Reparatur   ◄─ NDJSON ─   llama: Prompt "<image> SVG:", Tokens werden gestreamt
-  Kopieren / Speichern
+Browser (web/index.html)                    unlimited-svg-server (C++)
+  paste image → canvas                        cpp-httplib (HTTP, Windows/Linux/macOS)
+  alpha on white, max. 2048 px ── PNG ──►     stb_image → mtmd: one 2048×2048 view → 1024 image tokens
+  live preview, repair, delta ◄─ NDJSON ─     llama: prompt "<image> SVG:", tokens are streamed
+  copy / save
 ```
 
-## Ordner
+## Layout
 
-| Pfad | Inhalt |
+| Path | Content |
 |---|---|
-| `src/main.cpp` | Server: lädt das Modell und stellt `/`, `/api/status` und `/api/convert` bereit |
-| `web/index.html` | Weboberfläche, wird beim Build in die .exe eingebettet |
-| `patches/llama.cpp-unlimited-svg.patch` | Nötige Änderungen an llama.cpp (siehe unten) |
-| `patches/LLAMA_CPP_COMMIT` | llama.cpp-Commit, auf den der Patch passt |
-| `third_party/llama.cpp` | llama.cpp-Quellen mit angewendetem Patch |
-| `model/` | Original-Hugging-Face-Repo (safetensors) |
-| `space/` | Original-HF-Space (Python/FastAPI, nur als Referenz) |
-| `gguf/` | Umgewandelte Gewichte für llama.cpp |
+| `src/main.cc` | Entry point: configuration, model loading, server start |
+| `src/config.*` | Options from defaults, JSON config file, environment and command line |
+| `src/svg_engine.*` | Inference with llama.cpp (RAII wrappers, streaming of generated text) |
+| `src/conversion_types.*` | Temperature, conversion summary and other shared value types |
+| `src/http_server.*`, `src/api_messages.*` | HTTP routes and NDJSON messages |
+| `src/image_decoder.*` | Image decoding, alpha composited onto white |
+| `src/text_stream.*` | UTF-8-safe streaming, detection of `</svg>` |
+| `src/status.h`, `src/logging.*` | `Result`/`Status` error handling, central logging |
+| `web/index.html` | Web UI, embedded into the executable at build time |
+| `tests/` | Unit tests (GoogleTest) and smoke tests of the executable (CTest) |
+| `patches/` | Required llama.cpp changes and the llama.cpp commit they apply to |
+| `cmake/` | Helper scripts: embedding the UI, applying the patch |
+| `doc/coding_c++20.md` | Coding guidelines of this project |
 
-## Was der llama.cpp-Patch macht
+Not under version control: `model/` (original Hugging Face repo), `space/` (original HF Space,
+reference only), `gguf/` (converted weights), `test/` (test images and outputs), `build/`.
 
-llama.cpp unterstützt DeepSeek-OCR, und darauf baut Unlimited-SVG auf. Für Unlimited-SVG fehlten vier Dinge:
+## Third-party code
 
-1. **Konverter**: erkennt jetzt die Architektur `UnlimitedSVGForCausalLM` und den Tokenizer
-   (Pre-Tokenizer wie bei DeepSeek-V3, plus eigene SVG-Tokens).
-2. **Vorverarbeitung**: Eine einzige 2048×2048-Gesamtansicht ohne Kacheln, wie in der Referenz-Pipeline.
-   Gesteuert wird das über die GGUF-Schlüssel `clip.vision.preproc_image_size=2048` und `preproc_max_tiles=0`.
-3. **Speicher**: Die globale Attention im SAM-Encoder baute bei 2048 px eine dichte Bias-Matrix
-   (16384² × 12 Heads) und brauchte dafür 18,9 GB. Sie wird jetzt blockweise über Bildzeilen gerechnet
-   und braucht nur noch ~1,5 GB. Auf der CPU ist das Ergebnis exakt gleich (Abweichung 0).
-4. Für DeepSeek-OCR mit 1024 px ändert sich nichts.
+CMake fetches all dependencies with `FetchContent` at pinned versions and SHA-256 hashes:
 
-## Gemessen (RTX 5090, BF16)
+| Dependency | Version | Note |
+|---|---|---|
+| llama.cpp | commit in `patches/LLAMA_CPP_COMMIT` | always fetched; `patches/llama.cpp-unlimited-svg.patch` is applied automatically |
+| cpp-httplib | 0.69.0 | `find_package(httplib)` first |
+| nlohmann/json | 3.12.0 (≥ 3.11 accepted) | `find_package(nlohmann_json)` first |
+| GoogleTest | 1.17.0 | `find_package(GTest)` first, tests only |
+| stb_image | from llama.cpp (`vendor/stb`) | |
+
+Because `find_package` is tried first, a vcpkg toolchain (or a system package) can provide
+cpp-httplib, nlohmann/json and GoogleTest. llama.cpp needs the patch and is therefore always
+fetched; `-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=<dir>` uses a local, already patched checkout instead.
+Applying the patch needs Git (`git apply`).
+
+## What the llama.cpp patch does
+
+llama.cpp supports DeepSeek-OCR, which Unlimited-SVG is based on. Four things were missing:
+
+1. **Converter**: recognises the architecture `UnlimitedSVGForCausalLM` and its tokenizer
+   (DeepSeek-V3 pre-tokenizer plus SVG-specific tokens).
+2. **Preprocessing**: a single 2048×2048 view without tiles, as in the reference pipeline,
+   controlled by the GGUF keys `clip.vision.preproc_image_size=2048` and `preproc_max_tiles=0`.
+3. **Memory**: the global attention of the SAM encoder built a dense bias matrix
+   (16384² × 12 heads, 18.9 GB) at 2048 px. It is now computed in chunks of image rows and needs
+   ~1.5 GB. On the CPU the result is bit-identical.
+4. Nothing changes for DeepSeek-OCR at 1024 px.
+
+## Measurements (RTX 5090, BF16)
 
 | | |
 |---|---|
-| Bild kodieren | ~0,5 s |
-| Textgenerierung | ~720 Tokens/s (einfache Grafik ≈ 300–600 Tokens, komplexe 5.000–20.000) |
-| GPU-Speicher Server | ~10,7 GB mit BF16 · ~8 GB mit Q8_0 |
-| Q8_0 vs. BF16 | Koordinaten weichen um ±1 px ab |
+| Image encoding | ~0.5 s |
+| Text generation | ~720 tokens/s (simple graphics ≈ 300–600 tokens, complex ones 5,000–20,000) |
+| GPU memory of the server | ~10.7 GB with BF16 · ~8 GB with Q8_0 |
+| Q8_0 vs. BF16 | coordinates differ by ±1 px |
 
-Der Bild-Encoder rechnet absichtlich ohne Flash-Attention: In f16 weicht er 5–9 % von einer f32-Referenz ab,
-ohne Flash-Attention nur ~2 %.
+The image encoder deliberately runs without flash attention: in f16 it deviates 5–9 % from an f32
+reference, without flash attention only ~2 %.
 
 ---
 
-## 1. Modell umwandeln (einmalig, Linux/macOS/Windows mit Python)
+## 1. Build
+
+Requirements: CMake ≥ 3.28, a C++20 compiler, Git, internet access for the first configure.
+
+### Linux
 
 ```bash
-python -m venv .venv-convert
-.venv-convert/bin/pip install -r third_party/llama.cpp/requirements/requirements-convert_hf_to_gguf.txt
-
-python third_party/llama.cpp/convert_hf_to_gguf.py model --outtype bf16 --outfile gguf/unlimited-svg-bf16.gguf
-python third_party/llama.cpp/convert_hf_to_gguf.py model --mmproj --outtype bf16 --outfile gguf/unlimited-svg-mmproj-bf16.gguf
-
-# optional, halbiert den VRAM-Bedarf des Sprachmodells (Qualität praktisch gleich):
-llama-quantize gguf/unlimited-svg-bf16.gguf gguf/unlimited-svg-q8_0.gguf Q8_0
+cmake -B build -DGGML_CUDA=ON          # NVIDIA; or -DGGML_VULKAN=ON, or nothing for CPU only
+cmake --build build -j
+ctest --test-dir build                 # unit and smoke tests
 ```
 
-Die fertigen `.gguf`-Dateien kann man einfach auf einen Windows-Rechner kopieren. Python ist dort nicht nötig.
-
-## 2. llama.cpp holen und patchen (frischer Klon)
-
-```bash
-git clone https://github.com/ggml-org/llama.cpp third_party/llama.cpp
-cd third_party/llama.cpp
-git checkout $(cat ../../patches/LLAMA_CPP_COMMIT)
-git apply ../../patches/llama.cpp-unlimited-svg.patch
-cd ../..
-```
-
-## 3a. Bauen unter Linux
-
-```bash
-cmake -B build -DGGML_CUDA=ON          # NVIDIA. Alternativ -DGGML_VULKAN=ON oder ohne Option nur CPU
-cmake --build build -j --target unlimited-svg-server
-```
-
-Hinweis für diesen Server: Im CUDA-13.2-Toolkit unter `/usr/local/cuda` fehlt `nvml.h`.
-Deshalb wurde mit dem Header aus `../nvidia-status` gebaut:
+Note for this machine: the CUDA 13.2 toolkit in `/usr/local/cuda` lacks `nvml.h`, so the header
+from `../nvidia-status` is used:
 
 ```bash
 I=/srv/projects/coding/nvidia-status/build/third_party/nvml/include
-cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_FLAGS="-I$I" -DCMAKE_CXX_FLAGS="-I$I"
+cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc \
+      -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_FLAGS="-I$I" -DCMAKE_CXX_FLAGS="-I$I"
 ```
 
-## 3b. Bauen unter Windows
+### Windows
 
-Voraussetzungen: Visual Studio 2022 (oder die Build Tools) mit „Desktopentwicklung mit C++“, CMake ≥ 3.21 und Git.
-Für die GPU zusätzlich das CUDA Toolkit (NVIDIA) **oder** das Vulkan SDK (NVIDIA/AMD/Intel).
+Requirements: Visual Studio 2022 (or the Build Tools) with "Desktop development with C++",
+CMake ≥ 3.28 and Git. For the GPU also the CUDA Toolkit (NVIDIA) **or** the Vulkan SDK
+(NVIDIA/AMD/Intel).
 
 ```bat
-cmake -B build -DGGML_CUDA=ON         &:: oder -DGGML_VULKAN=ON, oder weglassen für CPU
-cmake --build build --config Release -j --target unlimited-svg-server
+cmake -B build -DGGML_CUDA=ON         &:: or -DGGML_VULKAN=ON, or nothing for CPU only
+cmake --build build --config Release -j
+ctest --test-dir build -C Release
 ```
 
-Ergebnis: `build\bin\Release\unlimited-svg-server.exe`. Standardmäßig ist alles statisch gelinkt (`USVG_STATIC=ON`).
-Bei CUDA braucht die .exe zur Laufzeit außerdem die CUDA-Runtime-DLLs (`cudart64_*.dll`, `cublas64_*.dll`, `cublasLt64_*.dll`).
+With vcpkg, add `-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake`; installed
+ports (`cpp-httplib`, `nlohmann-json`, `gtest`) are then used instead of downloads.
 
-Ein Cross-Build für Windows mit MinGW (nur CPU) wurde unter Linux erfolgreich getestet.
+Result: `build\bin\Release\unlimited-svg-server.exe`, statically linked by default
+(`UNLIMITED_SVG_STATIC=ON`). With CUDA the executable additionally needs the CUDA runtime DLLs
+(`cudart64_*.dll`, `cublas64_*.dll`, `cublasLt64_*.dll`) at run time.
+A MinGW cross build for Windows (CPU only) was tested on Linux; the MSVC build was not tested.
 
-## 4. Starten
+### CMake options
+
+| Option | Default | |
+|---|---|---|
+| `UNLIMITED_SVG_STATIC` | `ON` | Link llama.cpp statically into one executable |
+| `UNLIMITED_SVG_BUILD_TESTS` | `ON` | Unit and smoke tests |
+| `UNLIMITED_SVG_BUILD_LLAMA_TOOLS` | `OFF` | Also build llama.cpp tools such as `llama-quantize` |
+
+## 2. Convert the model (once; Linux/macOS/Windows with Python)
+
+The converter is part of the patched llama.cpp sources that CMake fetched into
+`build/_deps/llama_cpp-src`:
 
 ```bash
-build/bin/unlimited-svg-server -m gguf/unlimited-svg-q8_0.gguf --mmproj gguf/unlimited-svg-mmproj-bf16.gguf
+L=build/_deps/llama_cpp-src
+python -m venv .venv-convert
+.venv-convert/bin/pip install -r $L/requirements/requirements-convert_hf_to_gguf.txt
+
+.venv-convert/bin/python $L/convert_hf_to_gguf.py model --outtype bf16 --outfile gguf/unlimited-svg-bf16.gguf
+.venv-convert/bin/python $L/convert_hf_to_gguf.py model --mmproj --outtype bf16 --outfile gguf/unlimited-svg-mmproj-bf16.gguf
+
+# optional, halves the VRAM of the language model (practically the same quality);
+# needs -DUNLIMITED_SVG_BUILD_LLAMA_TOOLS=ON and `cmake --build build --target llama-quantize`
+build/bin/llama-quantize gguf/unlimited-svg-bf16.gguf gguf/unlimited-svg-q8_0.gguf Q8_0
+```
+
+The `.gguf` files can simply be copied to a Windows machine; Python is not needed there.
+
+## 3. Run
+
+```bash
+build/bin/unlimited-svg-server --model gguf/unlimited-svg-q8_0.gguf --mmproj gguf/unlimited-svg-mmproj-bf16.gguf
 # → ready: open http://127.0.0.1:8765/ in your browser
 ```
 
-| Option | Standard | |
-|---|---|---|
-| `--host` | `127.0.0.1` | `0.0.0.0` macht den Server im ganzen Netz erreichbar (es gibt keine Authentifizierung!) |
-| `--port` | `8765` | |
-| `-ngl` | `99` | Anzahl Layer auf der GPU, `0` = nur CPU |
-| `-c` | `32768` | Kontextgröße |
-| `-n` | `30000` | Maximale Anzahl Tokens pro Bild |
-| `-t` | auto | CPU-Threads |
-| `-v` | aus | Ausführliches Log |
+Every option can also be set through an environment variable or a JSON config file.
+Precedence: defaults < config file < environment < command line.
 
-## Bedienung
+| Option | Environment variable | Default | |
+|---|---|---|---|
+| `--config FILE` | `UNLIMITED_SVG_CONFIG` | – | JSON config file (see below) |
+| `--model FILE`, `-m` | `UNLIMITED_SVG_MODEL` | – | Language model GGUF (required) |
+| `--mmproj FILE` | `UNLIMITED_SVG_MMPROJ` | – | Vision projector GGUF (required) |
+| `--host ADDR` | `UNLIMITED_SVG_HOST` | `127.0.0.1` | `0.0.0.0` makes the server reachable from the whole network (there is no authentication!) |
+| `--port N` | `UNLIMITED_SVG_PORT` | `8765` | |
+| `--gpu-layers N`, `-ngl` | `UNLIMITED_SVG_GPU_LAYERS` | `99` | Layers on the GPU, `0` = CPU only |
+| `--context-size N`, `-c` | `UNLIMITED_SVG_CONTEXT_SIZE` | `32768` | Context size in tokens (≥ 2048) |
+| `--max-tokens N`, `-n` | `UNLIMITED_SVG_MAX_TOKENS` | `30000` | Maximum generated tokens per image |
+| `--threads N`, `-t` | `UNLIMITED_SVG_THREADS` | `0` (automatic) | CPU threads |
+| `--verbose`, `-v` | `UNLIMITED_SVG_VERBOSE` | off | Verbose logging including llama.cpp output |
 
-- **Strg+V** fügt ein Bild aus der Zwischenablage ein und startet die Umwandlung sofort. Drag & Drop und „Öffnen…“ gehen auch.
-- **Temperatur**: `0` liefert immer dasselbe Ergebnis. Für Diagramme, Logos und Pixel-Art 0–0,3, für Fotos 0,5–0,8 (laut Modellautoren).
-- **Pixel-Art scharf skalieren**: Kleine Bilder (≤ 256 px) werden ohne Weichzeichnen auf 2048 px vergrößert. Der Haken wird automatisch gesetzt.
-- Während der Erzeugung baut sich die Vorschau live auf. **Stopp** bricht die Erzeugung auf dem Server ab.
-- **SVG-Ansicht**: Mausrad oder Pinch zoomt (um den Mauszeiger), Ziehen verschiebt, Doppelklick passt ein.
-  Dazu gibt es die Knöpfe −/+, 1:1 und Einpassen. Die Grafik wird bei jeder Zoomstufe neu gerastert und bleibt scharf.
-  Der Haken „weiß“ (bei Eingabe und SVG getrennt) zeigt das Bild auf weißem Hintergrund statt auf dem Schachbrettmuster (wird im Browser gespeichert).
-- **Delta** (mittleres Panel): vergleicht Eingabe und gerendertes SVG auf demselben Raster, beschnitten auf die
-  Bounding-Box des Inhalts (alles, was in einem der beiden Bilder nicht weiß ist). Die Eingabe wird dabei wie beim Modell
-  zentriert in den SVG-Rahmen eingepasst. Darstellungen:
-  - *Heatmap*: blasse Eingabe als Kontext; rot = fehlt im SVG, blau = zusätzlich im SVG, orange = andere Farbe
-  - *Überlagerung*: Rotkanal aus der Eingabe, Grün/Blau aus dem SVG – deckungsgleich ist grau, Versatz zeigt Farbsäume
-  - *Differenz*: |Eingabe − SVG| je Kanal, 4× verstärkt
-  - *nur Eingabe* / *nur SVG*: zum Hin- und Herschalten im selben Ausschnitt
+Config file example; the keys are the long option names, and relative paths are resolved against
+the file's directory:
 
-  Darunter stehen die mittlere Abweichung und der Anteil abweichender Pixel. Das Delta wird während der Erzeugung live
-  aktualisiert und lässt sich wie die SVG-Ansicht zoomen und verschieben.
-- Liefert das Modell bei sehr komplexen Bildern fehlerhaftes Markup, repariert die Seite es über den HTML-Parser.
-  Skripte und `on*`-Attribute werden in jedem Fall entfernt. Die Vorschau zeigt das SVG als `<img>` an.
+```json
+{
+  "model": "../gguf/unlimited-svg-q8_0.gguf",
+  "mmproj": "../gguf/unlimited-svg-mmproj-bf16.gguf",
+  "host": "0.0.0.0",
+  "port": 8765,
+  "context-size": 16384
+}
+```
+
+Invalid values, unknown options and unknown config keys stop the program with an error message
+(exit code 2); a failure while loading the model or binding the port exits with code 1.
+
+## Usage
+
+- **Ctrl+V** pastes an image from the clipboard and starts the conversion right away. Drag & drop
+  and "Open…" work as well.
+- **Temperature**: `0` always gives the same result. 0–0.3 for diagrams, logos and pixel art,
+  0.5–0.8 for photos (according to the model authors).
+- **Sharp pixel-art scaling**: small images (≤ 256 px) are enlarged to 2048 px without blurring.
+  The box is ticked automatically.
+- The preview builds up live during generation. **Stop** cancels the generation on the server.
+- If the model produces malformed markup for very complex images, the page repairs it through the
+  HTML parser. Scripts and `on*` attributes are always removed; the preview shows the SVG as `<img>`.
+- **SVG view**: mouse wheel or pinch zooms (around the pointer), dragging pans, a double-click fits
+  the image. There are also the buttons −/+, 1:1 and ⤢ (fit). The graphic is re-rasterised at
+  every zoom level and stays sharp.
+  The "white" box (separately for input and SVG) shows the image on white instead of the
+  checkerboard; the browser remembers the choice.
+- **Delta** (middle panel): compares the input with the rendered SVG on a common grid, cropped to
+  the bounding box of the content (everything that is not white in either image). The input is
+  placed centred in the SVG frame, exactly as the model sees it. Display modes:
+  - *Heatmap*: faded input as context; red = missing in SVG, blue = extra in SVG, orange = different colour
+  - *Overlay*: red channel from the input, green/blue from the SVG – identical areas are grey,
+    offsets show up as colour fringes
+  - *Difference*: |input − SVG| per channel, amplified 4×
+  - *Input only* / *SVG only*: to flip between both in the same crop
+
+  Below it are the mean deviation and the share of differing pixels. The delta updates live during
+  generation and can be zoomed and panned like the SVG view.
 
 ## API
 
 ```bash
-curl -X POST --data-binary @bild.png "http://127.0.0.1:8765/api/convert?temperature=0"
+curl -X POST -H "Content-Type: image/png" --data-binary @image.png "http://127.0.0.1:8765/api/convert?temperature=0"
 ```
 
-Antwort im NDJSON-Format: `{"status":"running"}`, dann mehrere `{"t":"<svg ..."}` und am Ende
-`{"done":true,"complete":true,"tokens":527,"tokens_per_second":724.5,...}`.
-Anfragen werden nacheinander abgearbeitet. Schließt der Client die Verbindung, bricht die Erzeugung ab.
+Send the image with an image content type: cpp-httplib limits bodies declared as
+`application/x-www-form-urlencoded` (curl's default for `--data-binary`) to 8 KB and answers
+larger ones with HTTP 413.
+
+The response is NDJSON: `{"status":"running"}` (or `"queued"`), then several `{"t":"<svg ..."}` and
+finally `{"done":true,"complete":true,"aborted":false,"prompt_tokens":1061,"tokens":527,"tokens_per_second":724.5,...}`
+or `{"error":"..."}`. An image that cannot be decoded, an image with an edge longer than
+16384 px or an invalid temperature (allowed: 0–2) is answered with HTTP 400 and `{"error":"..."}`.
+Requests are processed one after another. If the client closes the connection, generation stops.
+
+`GET /api/status` returns `{"model":"<file name>","busy":false,"max_tokens":30000}`.

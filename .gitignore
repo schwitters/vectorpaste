@@ -7,5 +7,3 @@
 /test/
 # local Python environment for the GGUF conversion
 /.venv*/
-# obsolete: llama.cpp is fetched by CMake now
-/third_party/
