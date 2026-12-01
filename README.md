@@ -360,3 +360,10 @@ python tools/compare_models.py --corpus test/corpus \
 The tool writes `report.md` (aggregate and per-image metrics), `results.json` and every generated
 SVG to the output folder. Images up to 256 px are enlarged to 2048 px with nearest neighbour first,
 as the web UI does.
+
+## License
+
+vectorpaste is released under the [MIT License](LICENSE). The patch in `patches/` modifies
+llama.cpp, which is also MIT-licensed. The model weights are not part of this repository; they are
+published by Baidu under their own license (MIT at the time of writing, see `model/LICENSE` after
+the download). The dependencies fetched by CMake keep their respective licenses.
