@@ -75,8 +75,8 @@ llama.cpp supports DeepSeek-OCR, which Unlimited-SVG is based on. Four things we
 |---|---|
 | Image encoding | ~0.5 s |
 | Text generation | ~720 tokens/s (simple graphics ≈ 300–600 tokens, complex ones 5,000–20,000) |
-| GPU memory of the server | ~10.7 GB with BF16 · ~8 GB with Q8_0 |
-| Q8_0 vs. BF16 | coordinates differ by ±1 px |
+| GPU memory of the server | ~10.7 GB with BF16 · ~8.2 GB with Q8_0 |
+| Q8_0 vs. BF16 | practically the same quality, Q8_0 ~30 % faster (see "BF16 or Q8_0") |
 
 The image encoder deliberately runs without flash attention: in f16 it deviates 5–9 % from an f32
 reference, without flash attention only ~2 %.
@@ -95,14 +95,17 @@ cmake --build build -j
 ctest --test-dir build                 # unit and smoke tests
 ```
 
-Note for this machine: the CUDA 13.2 toolkit in `/usr/local/cuda` lacks `nvml.h`, so the header
-from `../nvidia-status` is used:
+If CMake does not find `nvcc`, pass it explicitly. Some CUDA toolkit installations lack
+`nvml.h`; add the directory of a copy of that header to the include path in that case:
 
 ```bash
-I=/srv/projects/coding/nvidia-status/build/third_party/nvml/include
 cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc \
-      -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_FLAGS="-I$I" -DCMAKE_CXX_FLAGS="-I$I"
+      -DCMAKE_CUDA_ARCHITECTURES=120 \
+      -DCMAKE_CUDA_FLAGS="-I<nvml-include-dir>" -DCMAKE_CXX_FLAGS="-I<nvml-include-dir>"
 ```
+
+`CMAKE_CUDA_ARCHITECTURES=120` targets RTX 50xx; omit it to let CMake choose, or use e.g. `89`
+for RTX 40xx.
 
 ### Windows
 
@@ -132,25 +135,81 @@ A MinGW cross build for Windows (CPU only) was tested on Linux; the MSVC build w
 | `UNLIMITED_SVG_BUILD_TESTS` | `ON` | Unit and smoke tests |
 | `UNLIMITED_SVG_BUILD_LLAMA_TOOLS` | `OFF` | Also build llama.cpp tools such as `llama-quantize` |
 
-## 2. Convert the model (once; Linux/macOS/Windows with Python)
+## 2. Get and convert the model (once)
 
-The converter is part of the patched llama.cpp sources that CMake fetched into
-`build/_deps/llama_cpp-src`:
+The server reads the model as GGUF files. They are produced once from the original Hugging Face
+weights with the converter of the patched llama.cpp, which CMake fetched into
+`build/_deps/llama_cpp-src` during step 1. Python ≥ 3.10 is needed for this step only; the GGUF
+files can afterwards be copied to any machine, including Windows without Python.
+
+Disk space: ~6.3 GB for the download, ~5.5 GB + 0.8 GB for the BF16 GGUF files, ~3 GB more for Q8_0.
+
+**Linux / macOS**
 
 ```bash
 L=build/_deps/llama_cpp-src
-python -m venv .venv-convert
-.venv-convert/bin/pip install -r $L/requirements/requirements-convert_hf_to_gguf.txt
+python3 -m venv .venv-convert
+.venv-convert/bin/pip install -r $L/requirements/requirements-convert_hf_to_gguf.txt huggingface_hub
 
+# 1. download the original weights (~6.3 GB) into model/
+.venv-convert/bin/hf download baidu/Unlimited-SVG --local-dir model
+
+# 2. convert: language model and vision projector (mmproj)
+mkdir -p gguf
 .venv-convert/bin/python $L/convert_hf_to_gguf.py model --outtype bf16 --outfile gguf/unlimited-svg-bf16.gguf
 .venv-convert/bin/python $L/convert_hf_to_gguf.py model --mmproj --outtype bf16 --outfile gguf/unlimited-svg-mmproj-bf16.gguf
 
-# optional, halves the VRAM of the language model (practically the same quality);
-# needs -DUNLIMITED_SVG_BUILD_LLAMA_TOOLS=ON and `cmake --build build --target llama-quantize`
+# 3. optional: quantize the language model to Q8_0 (see "BF16 or Q8_0" below)
+cmake -B build -DUNLIMITED_SVG_BUILD_LLAMA_TOOLS=ON && cmake --build build --target llama-quantize -j
 build/bin/llama-quantize gguf/unlimited-svg-bf16.gguf gguf/unlimited-svg-q8_0.gguf Q8_0
 ```
 
-The `.gguf` files can simply be copied to a Windows machine; Python is not needed there.
+**Windows** (Command Prompt, after the MSVC build of step 1)
+
+```bat
+set L=build\_deps\llama_cpp-src
+py -3 -m venv .venv-convert
+.venv-convert\Scripts\pip install -r %L%\requirements\requirements-convert_hf_to_gguf.txt huggingface_hub
+
+.venv-convert\Scripts\hf download baidu/Unlimited-SVG --local-dir model
+
+mkdir gguf
+.venv-convert\Scripts\python %L%\convert_hf_to_gguf.py model --outtype bf16 --outfile gguf\unlimited-svg-bf16.gguf
+.venv-convert\Scripts\python %L%\convert_hf_to_gguf.py model --mmproj --outtype bf16 --outfile gguf\unlimited-svg-mmproj-bf16.gguf
+
+cmake -B build -DUNLIMITED_SVG_BUILD_LLAMA_TOOLS=ON && cmake --build build --config Release --target llama-quantize
+build\bin\Release\llama-quantize gguf\unlimited-svg-bf16.gguf gguf\unlimited-svg-q8_0.gguf Q8_0
+```
+
+Result:
+
+| File | Size | |
+|---|---|---|
+| `gguf/unlimited-svg-bf16.gguf` | 5.5 GB | language model, full precision |
+| `gguf/unlimited-svg-q8_0.gguf` | 3.0 GB | language model, 8-bit (optional) |
+| `gguf/unlimited-svg-mmproj-bf16.gguf` | 0.8 GB | vision encoder and projector, always BF16 |
+
+Only the mmproj file of the *patched* converter works: an unpatched llama.cpp neither recognises
+the architecture nor sets the 2048 px preprocessing keys. The `model/` folder can be deleted after
+the conversion.
+
+### BF16 or Q8_0
+
+Measured on 342 real technical-documentation images (RTX 5090, temperature 0, without loop
+detection) with `tools/compare_models.py`:
+
+| | BF16 | Q8_0 |
+|---|---|---|
+| F1, median | 91.4 % | 90.7 % |
+| SSIM, median | 0.819 | 0.815 |
+| ΔE, median | 8.6 | 9.3 |
+| Generation speed | ~675 tokens/s | ~885 tokens/s |
+| GPU memory of the server | ~10.7 GB | ~8.2 GB |
+
+Per image, both models are mostly within 1 percentage point F1; larger differences go either way
+and are not statistically significant. Q8_0 is the recommended default.
+
+The model is published by Baidu under the MIT license (see `model/LICENSE` after the download).
 
 ## 3. Run
 
