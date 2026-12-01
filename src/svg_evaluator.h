@@ -32,9 +32,12 @@ struct SvgEvaluation {
 
 // The model places the input centred into its square view, so the input is
 // fitted into the SVG frame the same way; areas outside the input are not
-// compared. Fails for SVG that lunasvg cannot parse or render.
-[[nodiscard]] Result<SvgEvaluation> EvaluateSvg(const RgbImage& input,
-                                                std::string_view svg);
+// compared. Fails for SVG that lunasvg cannot parse or render. The match
+// radius of `options` is in pixels of the comparison grid (long edge
+// kEvaluationLongEdge of the SVG frame).
+[[nodiscard]] Result<SvgEvaluation> EvaluateSvg(
+    const RgbImage& input, std::string_view svg,
+    const CompareOptions& options = {});
 
 // Returns the <svg ...>...</svg> element of generated text, or nullopt if
 // there is no complete element.

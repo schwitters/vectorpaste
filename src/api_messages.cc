@@ -34,6 +34,8 @@ Json EvaluationObject(const SvgEvaluation& evaluation) {
     worst_tile["error"] = evaluation.worst_tile_in_input->error;
   }
   return Json{
+      {"verdict", VerdictName(JudgeQuality(metrics))},
+      {"tolerance_px", metrics.match_radius},
       {"missing_ratio", metrics.missing_ratio},
       {"extra_ratio", metrics.extra_ratio},
       {"recall", metrics.recall},
@@ -126,6 +128,24 @@ std::string ServerStatusJson(const std::filesystem::path& model,
               {"busy", engine_busy},
               {"max_tokens", max_tokens}}
       .dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+Result<CompareOptions> ParseToleranceParameter(
+    const std::optional<std::string>& text) {
+  CompareOptions options;
+  if (!text.has_value()) return options;
+  std::uint32_t value = 0;
+  const char* begin = text->data();
+  const char* end = text->data() + text->size();
+  const auto [rest, error] = std::from_chars(begin, end, value);
+  if (text->empty() || error != std::errc() || rest != end ||
+      value > kMaxMatchRadius) {
+    return Error(ErrorCode::kInvalidArgument,
+                 "tolerance '" + *text + "' must be a whole number from 0 to " +
+                     std::to_string(kMaxMatchRadius));
+  }
+  options.match_radius = value;
+  return options;
 }
 
 Result<Temperature> ParseTemperatureParameter(

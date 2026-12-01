@@ -285,9 +285,15 @@ Invalid values, unknown options and unknown config keys stop the program with an
   - *Difference*: |input − SVG| per channel, amplified 4×
   - *Input only* / *SVG only*: to flip between both in the same crop
 
+  The **accuracy level** next to it (exact, ± 1, ± 2, ± 4 px; default ± 2 px) decides what
+  counts as a difference: a pixel is only marked if the other image has no similar colour within
+  that distance, and coarser levels also tolerate slightly different shades. Anti-aliasing and
+  offsets of a pixel or two, which look identical at normal size, disappear from ± 1–2 px on. The
+  level applies to the heatmap, the difference view, the live statistics and the server rating.
+
   While generating, the delta updates live and shows the mean deviation and the share of differing
   pixels. Once the SVG is final, the page has it rated on the server (`/api/evaluate`) and shows
-  the quality metrics instead (see below; the tooltip explains them). The worst tile is outlined
+  the quality metrics instead, led by an overall verdict (see below; the tooltip explains them). The worst tile is outlined
   with a dashed purple frame. The delta can be zoomed and panned like the SVG view.
 
 ## API
@@ -322,24 +328,42 @@ the rating close the open elements.
 An existing SVG is rated with:
 
 ```bash
-curl -F image=@input.png -F svg=@result.svg http://127.0.0.1:8765/api/evaluate
+curl -F image=@input.png -F svg=@result.svg "http://127.0.0.1:8765/api/evaluate?tolerance=2"
 ```
+
+`?tolerance=N` (0–8, default 2, also accepted by `/api/convert?evaluate=true`) is the accuracy
+level: foreground and edges count as matched if the other image has some within N pixels of the
+comparison grid (long edge 1024 px). 0 compares exact positions; 1–2 forgive anti-aliasing and
+rounding; 4 also forgives small offsets that are only visible when zoomed in.
+
+The result starts with an overall `verdict` and the `tolerance_px` it was computed with:
+
+| `verdict` | Condition |
+|---|---|
+| `match` | F1 ≥ 99 % and worst tile ≤ 10 % |
+| `minor` | F1 ≥ 95 % and worst tile ≤ 30 % |
+| `visible` | F1 ≥ 80 % |
+| `poor` | everything else |
+
+The verdict judges shape only, including the worst tile so a single missing symbol is not hidden by
+an otherwise perfect image. Colour is reported separately (`mean_delta_e`, `visible_color_ratio`).
 
 Both images are compared on a common grid (long edge 1024 px). The input is placed centred in the
 SVG frame as the model sees it; anything the SVG draws outside the input is ignored. The approach
 follows the visual checks of libodtrender: foreground (any channel < 245) is matched in both
-directions with a tolerance of 2 px and normalised by the foreground, so white space cannot dilute
+directions within the chosen tolerance (default 2 px) and normalised by the foreground, so white space cannot dilute
 errors, and each 64 px tile is rated separately, so a small missing object cannot hide.
 
 | Field | Meaning |
 |---|---|
-| `missing_ratio` / `recall` | share of the input's foreground without SVG foreground within 2 px / 1 − that |
-| `extra_ratio` / `precision` | share of the SVG's foreground without input foreground within 2 px / 1 − that |
+| `verdict`, `tolerance_px` | overall judgement (see above) and the accuracy level used |
+| `missing_ratio` / `recall` | share of the input's foreground without SVG foreground within the tolerance / 1 − that |
+| `extra_ratio` / `precision` | share of the SVG's foreground without input foreground within the tolerance / 1 − that |
 | `f1` | harmonic mean of recall and precision |
-| `edge_error` | edge pixels (contrast > 32 to a neighbour) of both images without a counterpart within 2 px |
+| `edge_error` | edge pixels (contrast > 32 to a neighbour) of both images without a counterpart within the tolerance |
 | `worst_tile` | 64 px tile (in input pixels) with the largest share of unmatched foreground, `error` = that share |
 | `ssim` | structural similarity of the luminance inside the content bounding box (1 = identical) |
-| `mean_delta_e`, `p95_delta_e` | CIEDE2000 colour difference of foreground away from edges (flat areas) |
+| `mean_delta_e`, `p95_delta_e` | CIEDE2000 colour difference of foreground farther than the tolerance from edges (flat areas) |
 | `visible_color_ratio` | share of those pixels with ΔE > 5 (clearly visible) |
 | `mean_absolute_error` | mean largest channel difference / 255 inside the content box |
 | `svg_bytes`, `svg_elements`, `svg_paths` | size and complexity of the SVG |

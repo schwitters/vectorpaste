@@ -87,7 +87,8 @@ std::optional<std::string> CompleteSvgMarkup(std::string_view text) {
 }
 
 Result<SvgEvaluation> EvaluateSvg(const RgbImage& input,
-                                  std::string_view svg) {
+                                  std::string_view svg,
+                                  const CompareOptions& options) {
   const auto start_time = std::chrono::steady_clock::now();
   if (input.width == 0 || input.height == 0) {
     return Error(ErrorCode::kInvalidArgument, "input image is empty");
@@ -105,7 +106,7 @@ Result<SvgEvaluation> EvaluateSvg(const RgbImage& input,
   const RgbImage reference =
       ResizeImage(input, input_area.width, input_area.height);
 
-  auto metrics = CompareImages(reference, candidate);
+  auto metrics = CompareImages(reference, candidate, options);
   if (!metrics.ok()) return metrics.error();
 
   SvgEvaluation evaluation;

@@ -42,6 +42,11 @@ namespace vectorpaste {
 [[nodiscard]] Result<bool> ParseFlagParameter(
     std::string_view name, const std::optional<std::string>& text);
 
+// Parses the optional ?tolerance= query parameter (match radius in pixels of
+// the comparison grid, 0 to kMaxMatchRadius); absent means the default.
+[[nodiscard]] Result<CompareOptions> ParseToleranceParameter(
+    const std::optional<std::string>& text);
+
 // Parses the optional ?temperature= query parameter; absent means greedy.
 [[nodiscard]] Result<Temperature> ParseTemperatureParameter(
     const std::optional<std::string>& text);

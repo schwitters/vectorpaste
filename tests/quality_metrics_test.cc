@@ -1,6 +1,7 @@
 #include "quality_metrics.h"
 
 #include <array>
+#include <optional>
 
 #include <gtest/gtest.h>
 
@@ -137,6 +138,55 @@ TEST(CompareImagesTest, RejectsDifferentSizes) {
 
 TEST(CompareImagesTest, RejectsEmptyImages) {
   EXPECT_FALSE(CompareImages(RgbImage{}, RgbImage{}).ok());
+}
+
+TEST(CompareImagesTest, ToleranceDecidesWhetherAShiftCounts) {
+  const RgbImage reference = ImageWithSquare(PixelRect{40, 40, 100, 60});
+  const RgbImage shifted = ImageWithSquare(PixelRect{43, 40, 100, 60});
+  const auto exact = CompareImages(reference, shifted, CompareOptions{0});
+  const auto normal = CompareImages(reference, shifted, CompareOptions{2});
+  const auto coarse = CompareImages(reference, shifted, CompareOptions{4});
+  ASSERT_TRUE(exact.ok() && normal.ok() && coarse.ok());
+  EXPECT_EQ(exact.value().match_radius, 0U);
+  EXPECT_EQ(coarse.value().match_radius, 4U);
+  EXPECT_GT(exact.value().missing_ratio, normal.value().missing_ratio);
+  EXPECT_GT(normal.value().missing_ratio, 0.0);
+  EXPECT_DOUBLE_EQ(coarse.value().missing_ratio, 0.0);
+  EXPECT_DOUBLE_EQ(coarse.value().f1, 1.0);
+}
+
+TEST(CompareImagesTest, RejectsTooLargeTolerance) {
+  const RgbImage image = SolidImage(10, 10, kWhite);
+  const auto metrics =
+      CompareImages(image, image, CompareOptions{kMaxMatchRadius + 1});
+  ASSERT_FALSE(metrics.ok());
+  EXPECT_EQ(metrics.error().code(), ErrorCode::kInvalidArgument);
+}
+
+QualityMetrics MetricsWith(double f1, std::optional<double> tile_error) {
+  QualityMetrics metrics;
+  metrics.f1 = f1;
+  if (tile_error.has_value()) {
+    metrics.worst_tile = TileFinding{PixelRect{0, 0, 64, 64}, *tile_error};
+  }
+  return metrics;
+}
+
+TEST(JudgeQualityTest, Levels) {
+  EXPECT_EQ(JudgeQuality(MetricsWith(1.0, std::nullopt)), Verdict::kMatch);
+  EXPECT_EQ(JudgeQuality(MetricsWith(0.995, 0.05)), Verdict::kMatch);
+  EXPECT_EQ(JudgeQuality(MetricsWith(0.995, 0.2)), Verdict::kMinor);
+  EXPECT_EQ(JudgeQuality(MetricsWith(0.96, 0.1)), Verdict::kMinor);
+  EXPECT_EQ(JudgeQuality(MetricsWith(0.99, 0.5)), Verdict::kVisible);
+  EXPECT_EQ(JudgeQuality(MetricsWith(0.85, 0.0)), Verdict::kVisible);
+  EXPECT_EQ(JudgeQuality(MetricsWith(0.5, 0.0)), Verdict::kPoor);
+}
+
+TEST(JudgeQualityTest, Names) {
+  EXPECT_EQ(VerdictName(Verdict::kMatch), "match");
+  EXPECT_EQ(VerdictName(Verdict::kMinor), "minor");
+  EXPECT_EQ(VerdictName(Verdict::kVisible), "visible");
+  EXPECT_EQ(VerdictName(Verdict::kPoor), "poor");
 }
 
 // Reference values from Sharma, Wu, Dalal: "The CIEDE2000 Color-Difference

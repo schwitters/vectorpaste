@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <numbers>
+#include <string>
 #include <vector>
 
 namespace vectorpaste {
@@ -389,7 +390,13 @@ double MeanAbsoluteError(const RgbImage& a, const RgbImage& b,
 }  // namespace
 
 Result<QualityMetrics> CompareImages(const RgbImage& reference,
-                                     const RgbImage& candidate) {
+                                     const RgbImage& candidate,
+                                     const CompareOptions& options) {
+  if (options.match_radius > kMaxMatchRadius) {
+    return Error(ErrorCode::kInvalidArgument,
+                 "match radius must be between 0 and " +
+                     std::to_string(kMaxMatchRadius));
+  }
   if (reference.width == 0 || reference.height == 0 ||
       reference.width != candidate.width ||
       reference.height != candidate.height ||
@@ -400,10 +407,12 @@ Result<QualityMetrics> CompareImages(const RgbImage& reference,
   const Grid grid(reference.width, reference.height);
   const Mask ink_a = InkMask(reference, grid);
   const Mask ink_b = InkMask(candidate, grid);
-  const Mask near_a = Dilate(ink_a, grid, kMatchRadius);
-  const Mask near_b = Dilate(ink_b, grid, kMatchRadius);
+  const std::uint32_t radius = options.match_radius;
+  const Mask near_a = Dilate(ink_a, grid, radius);
+  const Mask near_b = Dilate(ink_b, grid, radius);
 
   QualityMetrics metrics;
+  metrics.match_radius = radius;
   const std::size_t total_a = CountSet(ink_a);
   const std::size_t total_b = CountSet(ink_b);
   if (total_a > 0) {
@@ -423,8 +432,8 @@ Result<QualityMetrics> CompareImages(const RgbImage& reference,
 
   const Mask edges_a = EdgeMask(reference, ink_a, grid);
   const Mask edges_b = EdgeMask(candidate, ink_b, grid);
-  const Mask near_edges_a = Dilate(edges_a, grid, kMatchRadius);
-  const Mask near_edges_b = Dilate(edges_b, grid, kMatchRadius);
+  const Mask near_edges_a = Dilate(edges_a, grid, radius);
+  const Mask near_edges_b = Dilate(edges_b, grid, radius);
   const std::size_t edge_total = CountSet(edges_a) + CountSet(edges_b);
   if (edge_total > 0) {
     metrics.edge_error =
@@ -445,6 +454,33 @@ Result<QualityMetrics> CompareImages(const RgbImage& reference,
   }
   MeasureColor(reference, candidate, ink_a, ink_b, near_any_edge, metrics);
   return metrics;
+}
+
+Verdict JudgeQuality(const QualityMetrics& metrics) {
+  const double tile_error =
+      metrics.worst_tile.has_value() ? metrics.worst_tile->error : 0.0;
+  if (metrics.f1 >= kMatchMinF1 && tile_error <= kMatchMaxTileError) {
+    return Verdict::kMatch;
+  }
+  if (metrics.f1 >= kMinorMinF1 && tile_error <= kMinorMaxTileError) {
+    return Verdict::kMinor;
+  }
+  if (metrics.f1 >= kVisibleMinF1) return Verdict::kVisible;
+  return Verdict::kPoor;
+}
+
+std::string_view VerdictName(Verdict verdict) {
+  switch (verdict) {
+    case Verdict::kMatch:
+      return "match";
+    case Verdict::kMinor:
+      return "minor";
+    case Verdict::kVisible:
+      return "visible";
+    case Verdict::kPoor:
+      return "poor";
+  }
+  return "poor";
 }
 
 }  // namespace vectorpaste

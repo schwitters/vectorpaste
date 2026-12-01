@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 #include "image_decoder.h"
 #include "image_ops.h"
@@ -24,8 +25,10 @@ namespace vectorpaste {
 
 // A pixel is foreground if any channel is darker than this.
 inline constexpr std::uint8_t kInkThreshold = 245;
-// Foreground matches if the other image has foreground this close (pixels).
-inline constexpr std::uint32_t kMatchRadius = 2;
+// Foreground matches if the other image has foreground this close (pixels);
+// this is the positional tolerance ("accuracy level") of the comparison.
+inline constexpr std::uint32_t kDefaultMatchRadius = 2;
+inline constexpr std::uint32_t kMaxMatchRadius = 8;
 // Edge pixels: foreground with a neighbour differing by more than this.
 inline constexpr int kEdgeContrast = 32;
 // Edge length of the tiles checked separately.
@@ -40,7 +43,23 @@ struct TileFinding {
   double error = 0.0;  // unmatched foreground / foreground in the tile
 };
 
+struct CompareOptions {
+  // 0 = exact position, larger values forgive small offsets and
+  // anti-aliasing. At most kMaxMatchRadius.
+  std::uint32_t match_radius = kDefaultMatchRadius;
+};
+
+// Overall judgement derived from the metrics, from best to worst.
+enum class Verdict {
+  kMatch,         // no relevant difference at the chosen tolerance
+  kMinor,         // small deviations, typically only visible when zoomed in
+  kVisible,       // differences visible at normal size
+  kPoor,          // large parts missing or wrong
+};
+
 struct QualityMetrics {
+  // Positional tolerance the foreground and edge metrics were computed with.
+  std::uint32_t match_radius = kDefaultMatchRadius;
   // Share of the reference foreground without SVG foreground nearby.
   double missing_ratio = 0.0;
   // Share of the SVG foreground without reference foreground nearby.
@@ -65,9 +84,24 @@ struct QualityMetrics {
 };
 
 // Compares two images of equal size. `reference` is the input image,
-// `candidate` the rendered SVG.
-[[nodiscard]] Result<QualityMetrics> CompareImages(const RgbImage& reference,
-                                                   const RgbImage& candidate);
+// `candidate` the rendered SVG. Fails for an invalid size or match radius.
+[[nodiscard]] Result<QualityMetrics> CompareImages(
+    const RgbImage& reference, const RgbImage& candidate,
+    const CompareOptions& options = {});
+
+// Thresholds of JudgeQuality (engineering choices, see README).
+inline constexpr double kMatchMinF1 = 0.99;
+inline constexpr double kMatchMaxTileError = 0.10;
+inline constexpr double kMinorMinF1 = 0.95;
+inline constexpr double kMinorMaxTileError = 0.30;
+inline constexpr double kVisibleMinF1 = 0.80;
+
+// Judges the shape agreement: F1 of the foreground and the worst tile, so a
+// small missing object cannot hide behind an otherwise good image. Colour is
+// reported separately (mean_delta_e) and does not enter the verdict.
+[[nodiscard]] Verdict JudgeQuality(const QualityMetrics& metrics);
+// "match", "minor", "visible" or "poor".
+[[nodiscard]] std::string_view VerdictName(Verdict verdict);
 
 // CIE L*a*b* colour (D65 white point).
 struct LabColor {

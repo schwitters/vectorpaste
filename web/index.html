@@ -154,6 +154,12 @@
         <option value="input">Input only</option>
         <option value="svg">SVG only</option>
       </select>
+      <select id="delta-tol" title="Accuracy level: differences that the other image matches within this many pixels are ignored (heatmap, statistics and server rating); coarser levels also tolerate slightly different shades (channel difference 16 / 24 / 32 / 48). Anti-aliasing and tiny offsets disappear from 1–2 px on.">
+        <option value="0">exact</option>
+        <option value="1">± 1 px</option>
+        <option value="2">± 2 px</option>
+        <option value="4">± 4 px</option>
+      </select>
       <span class="spacer"></span>
       <span class="zoom" title="Wheel: zoom · drag: pan · double-click: fit">
         <button id="dz-out" aria-label="Zoom out">−</button>
@@ -352,8 +358,10 @@ async function convert() {
 }
 
 // Rates the final (possibly repaired) SVG on the server: POST /api/evaluate.
+let evaluationSeq = 0;              // only the latest rating request counts
 async function evaluateOnServer(gen) {
   if (!finalSvg || !preparedInput) return;
+  const seq = ++evaluationSeq;
   const input = preparedInput;
   const form = new FormData();
   form.append("image", input.blob, "input.png");
@@ -361,15 +369,15 @@ async function evaluateOnServer(gen) {
   qualityNote = "rating on the server …";
   updateDeltaInfo();
   try {
-    const res = await fetch("/api/evaluate", { method: "POST", body: form });
+    const res = await fetch(`/api/evaluate?tolerance=${tolerance()}`, { method: "POST", body: form });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-    if (gen !== deltaGen) return;
+    if (gen !== deltaGen || seq !== evaluationSeq) return;
     serverQuality = { ...json, inputWidth: input.width, inputHeight: input.height };
     qualityNote = "";
     drawDelta();
   } catch (err) {
-    if (gen !== deltaGen) return;
+    if (gen !== deltaGen || seq !== evaluationSeq) return;
     qualityNote = "rating failed: " + err.message;
     updateDeltaInfo();
   }
@@ -569,7 +577,9 @@ const deltaZoom = makeZoomable($("delta-stage"), "dz");
 // The model sees the input contained and centred in a square (ImageOps.pad), so the input is
 // placed the same way inside the SVG frame.
 const DELTA_SIDE = 1024;           // long edge of the comparison grid
-const DELTA_NOISE = 24;            // channel difference below this counts as equal
+// Colour tolerance per accuracy level: channel difference that still counts as equal.
+const COLOUR_TOLERANCE = { 0: 16, 1: 24, 2: 32, 4: 48 };
+const colourTolerance = () => COLOUR_TOLERANCE[tolerance()] ?? 32;
 const deltaPlaceholder = $("delta-stage").firstElementChild;
 let deltaGen = 0, deltaBusy = false, deltaPending = null, deltaData = null, deltaUrl = null;
 let serverQuality = null;          // metrics of the final SVG from /api/evaluate
@@ -583,7 +593,7 @@ const LEGENDS = {
   overlay: `<span><i class="sw" style="background:#00c8c8"></i>input only</span>
             <span><i class="sw" style="background:#e03131"></i>SVG only</span>
             <span>grey = identical</span>`,
-  diff: `<span>|input − SVG| per channel, amplified 4× · black = identical</span>`,
+  diff: `<span>|input − SVG| per channel, amplified 4× · black = identical or within tolerance</span>`,
   input: `<span>input, cropped</span>`,
   svg: `<span>SVG, cropped</span>`,
 };
@@ -658,7 +668,7 @@ function computeDelta(svgImg, size) {
 
   // crop both, collect statistics
   const a = new Uint8ClampedArray(cw * ch * 4), b = new Uint8ClampedArray(cw * ch * 4);
-  let sum = 0, changed = 0;
+  let sum = 0;
   for (let y = 0; y < ch; y++) {
     const src = ((y + y0) * iw + x0) * 4, len = cw * 4, dst = y * len;
     a.set(A.subarray(src, src + len), dst);
@@ -667,22 +677,63 @@ function computeDelta(svgImg, size) {
   for (let i = 0; i < a.length; i += 4) {
     const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
     sum += d;
-    if (d > DELTA_NOISE) changed++;
   }
   const n = cw * ch;
   // size of the crop in input pixels, for the info line
   const toSrc = sw / iw;
   deltaData = {
     a, b, cw, ch, iw, ih, x0, y0,
-    mean: sum / n / 255, changed: changed / n,
+    mean: sum / n / 255, mask: null, maskTol: -1, changed: 0,
     srcW: Math.round(cw * toSrc), srcH: Math.round(ch * toSrc),
   };
+}
+
+function tolerance() {
+  return Number($("delta-tol").value);
+}
+
+// Marks the pixels that really differ at the chosen accuracy level: a pixel
+// counts only if its colour differs by more than the level's colour tolerance
+// and the other image has no similar colour within ± tol pixels in either
+// direction, so anti-aliasing, small offsets and slight shading differences
+// are ignored. Cached per level.
+function differenceMask() {
+  const tol = tolerance(), noise = colourTolerance();
+  if (deltaData.maskTol === tol) return deltaData.mask;
+  const { a, b, cw, ch } = deltaData;
+  const mask = new Uint8Array(cw * ch);
+  const near = (p, i, q, x, y) => {
+    for (let yy = Math.max(0, y - tol); yy <= Math.min(ch - 1, y + tol); yy++) {
+      for (let xx = Math.max(0, x - tol); xx <= Math.min(cw - 1, x + tol); xx++) {
+        const j = (yy * cw + xx) * 4;
+        if (Math.abs(p[i] - q[j]) <= noise && Math.abs(p[i + 1] - q[j + 1]) <= noise &&
+            Math.abs(p[i + 2] - q[j + 2]) <= noise) return true;
+      }
+    }
+    return false;
+  };
+  let changed = 0;
+  for (let y = 0, k = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++, k++) {
+      const i = k * 4;
+      const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+      if (d <= noise) continue;
+      if (tol > 0 && near(a, i, b, x, y) && near(b, i, a, x, y)) continue;
+      mask[k] = 1;
+      changed++;
+    }
+  }
+  deltaData.mask = mask;
+  deltaData.maskTol = tol;
+  deltaData.changed = changed / (cw * ch);
+  return mask;
 }
 
 async function drawDelta() {
   if (!deltaData) return;
   const { a, b, cw, ch } = deltaData;
   const mode = $("delta-mode").value;
+  const mask = differenceMask(), noise = colourTolerance();
   const out = new ImageData(cw, ch), o = out.data;
   const lum = (p, i) => 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
   for (let i = 0; i < o.length; i += 4) {
@@ -693,8 +744,8 @@ async function drawDelta() {
       const base = 255 - (255 - la) * 0.3;
       r = g = bl = base;
       const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
-      if (d > DELTA_NOISE) {
-        const t = Math.min(1, (d - DELTA_NOISE) / 80) * 0.85 + 0.15;
+      if (mask[i >> 2]) {
+        const t = Math.min(1, (d - noise) / 80) * 0.85 + 0.15;
         const dl = lb - la;
         const [cr, cg, cb] = Math.abs(dl) < d * 0.5 ? [245, 159, 0] : dl > 0 ? [224, 49, 49] : [28, 126, 214];
         r = base + (cr - base) * t; g = base + (cg - base) * t; bl = base + (cb - base) * t;
@@ -703,7 +754,9 @@ async function drawDelta() {
       // red channel from the input, green/blue from the SVG: equal = grey, offsets show as colour fringes
       r = lum(a, i); g = bl = lum(b, i);
     } else if (mode === "diff") {
-      r = Math.abs(a[i] - b[i]) * 4; g = Math.abs(a[i + 1] - b[i + 1]) * 4; bl = Math.abs(a[i + 2] - b[i + 2]) * 4;
+      // tolerated differences are shown in black like identical pixels
+      const s = mask[i >> 2] ? 4 : 0;
+      r = Math.abs(a[i] - b[i]) * s; g = Math.abs(a[i + 1] - b[i + 1]) * s; bl = Math.abs(a[i + 2] - b[i + 2]) * s;
     } else {
       const p = mode === "input" ? a : b;
       r = p[i]; g = p[i + 1]; bl = p[i + 2];
@@ -754,12 +807,19 @@ function drawWorstTile(ctx) {
 }
 
 const pct = (v) => (v * 100).toFixed(1) + " %";
+const VERDICTS = {
+  match: "✓ matches",
+  minor: "≈ minor deviations",
+  visible: "! visible differences",
+  poor: "✗ poor",
+};
 
 // Live statistics while generating; the server's metrics once the SVG is final.
 function updateDeltaInfo() {
   const info = $("delta-info");
   if (!deltaData) { info.textContent = qualityNote; return; }
-  const live = `Ø ${pct(deltaData.mean)} · ${pct(deltaData.changed)} of pixels differ · ` +
+  const tol = tolerance() ? `± ${tolerance()} px` : "exact";
+  const live = `Ø ${pct(deltaData.mean)} · ${pct(deltaData.changed)} of pixels differ (${tol}) · ` +
                `crop ${deltaData.srcW} × ${deltaData.srcH} px`;
   const q = serverQuality;
   if (!q) {
@@ -769,15 +829,16 @@ function updateDeltaInfo() {
   }
   const tile = worstTile();
   info.textContent =
-    `F1 ${pct(q.f1)} · missing ${pct(q.missing_ratio)} · extra ${pct(q.extra_ratio)} · ` +
+    `${VERDICTS[q.verdict] ?? q.verdict} (${tol}) · F1 ${pct(q.f1)} · missing ${pct(q.missing_ratio)} · extra ${pct(q.extra_ratio)} · ` +
     `edges ${pct(q.edge_error)} · SSIM ${q.ssim.toFixed(3)} · ΔE ${q.mean_delta_e.toFixed(1)}` +
     (tile ? ` · worst tile ${pct(tile.error)}` : "");
   info.title =
-    "Server rating (POST /api/evaluate)\n" +
-    "missing: share of the input's foreground without SVG foreground within 2 px\n" +
-    "extra: share of the SVG's foreground without input foreground within 2 px\n" +
+    `Server rating (POST /api/evaluate), tolerance ${tol}\n` +
+    "verdict: matches (F1 ≥ 99 %, worst tile ≤ 10 %), minor (F1 ≥ 95 %, tile ≤ 30 %), visible (F1 ≥ 80 %), poor\n" +
+    `missing: share of the input's foreground without SVG foreground within ${tol}\n` +
+    `extra: share of the SVG's foreground without input foreground within ${tol}\n` +
     "F1: harmonic mean of 1 − missing and 1 − extra\n" +
-    "edges: edge pixels without a counterpart within 2 px\n" +
+    `edges: edge pixels without a counterpart within ${tol}\n` +
     "SSIM: structural similarity of the luminance (1 = identical)\n" +
     `ΔE: mean CIEDE2000 colour difference of flat areas (p95 ${q.p95_delta_e.toFixed(1)}, ` +
     `${pct(q.visible_color_ratio)} clearly visible > 5)\n` +
@@ -785,6 +846,15 @@ function updateDeltaInfo() {
     `SVG: ${q.svg_paths} paths, ${q.svg_elements} elements, ${(q.svg_bytes / 1024).toFixed(1)} KB\n` +
     `live: ${live}`;
 }
+$("delta-tol").value = localStorage.getItem("usvg-delta-tol") || "2";
+$("delta-tol").onchange = () => {
+  localStorage.setItem("usvg-delta-tol", $("delta-tol").value);
+  drawDelta();
+  if (serverQuality || qualityNote) {
+    serverQuality = null;
+    evaluateOnServer(deltaGen);
+  }
+};
 $("delta-mode").value = localStorage.getItem("usvg-delta-mode") || "heat";
 $("delta-mode").onchange = () => {
   localStorage.setItem("usvg-delta-mode", $("delta-mode").value);

@@ -57,24 +57,25 @@ std::optional<std::string> QueryParameter(const httplib::Request& request,
 
 // Rates the generated text; the summary line carries the result.
 Result<SvgEvaluation> EvaluateGeneratedText(const RgbImage& image,
-                                            std::string_view text) {
+                                            std::string_view text,
+                                            const CompareOptions& options) {
   const std::optional<std::string> svg = CompleteSvgMarkup(text);
   if (!svg.has_value()) {
     return Error(ErrorCode::kInvalidArgument,
                  "the generated text contains no <svg> element");
   }
-  return EvaluateSvg(image, *svg);
+  return EvaluateSvg(image, *svg, options);
 }
 
 // Streams one conversion as NDJSON. Runs on a worker thread; owns its input.
 class ConversionStream {
  public:
   ConversionStream(SvgEngine& engine, RgbImage image, Temperature temperature,
-                   bool evaluate)
+                   std::optional<CompareOptions> evaluation)
       : engine_(engine),
         image_(std::move(image)),
         temperature_(temperature),
-        evaluate_(evaluate) {}
+        evaluation_(evaluation) {}
 
   // Content provider callback; produces the whole response in one call.
   bool operator()(std::size_t /*offset*/, httplib::DataSink& sink) {
@@ -87,14 +88,14 @@ class ConversionStream {
     std::string generated;  // kept only when an evaluation was requested
     const auto summary = engine_.Convert(
         image_, temperature_, [&](std::string_view piece) {
-          if (evaluate_) generated.append(piece);
+          if (evaluation_.has_value()) generated.append(piece);
           return write(TextLine(piece));
         });
     if (summary.ok()) {
       std::optional<Result<SvgEvaluation>> evaluation;
-      if (evaluate_ &&
+      if (evaluation_.has_value() &&
           summary.value().outcome != ConversionOutcome::kAborted) {
-        evaluation = EvaluateGeneratedText(image_, generated);
+        evaluation = EvaluateGeneratedText(image_, generated, *evaluation_);
       }
       LogInfo("conversion " +
               std::string(OutcomeName(summary.value().outcome)) + ": " +
@@ -116,7 +117,7 @@ class ConversionStream {
   SvgEngine& engine_;
   RgbImage image_;
   Temperature temperature_;
-  bool evaluate_;
+  std::optional<CompareOptions> evaluation_;  // empty: no evaluation
 };
 
 void HandleConvert(SvgEngine& engine, const httplib::Request& request,
@@ -133,6 +134,12 @@ void HandleConvert(SvgEngine& engine, const httplib::Request& request,
     SendJsonError(response, kStatusBadRequest, evaluate.error());
     return;
   }
+  const auto tolerance =
+      ParseToleranceParameter(QueryParameter(request, "tolerance"));
+  if (!tolerance.ok()) {
+    SendJsonError(response, kStatusBadRequest, tolerance.error());
+    return;
+  }
   auto image = DecodeImageOnWhite(request.body);
   if (!image.ok()) {
     LogWarning("rejected upload from " + request.remote_addr + ": " +
@@ -146,7 +153,8 @@ void HandleConvert(SvgEngine& engine, const httplib::Request& request,
   response.set_header("Cache-Control", "no-cache");
   // httplib copies the provider; shared_ptr keeps the image alive once.
   auto stream = std::make_shared<ConversionStream>(
-      engine, std::move(image).value(), temperature.value(), evaluate.value());
+      engine, std::move(image).value(), temperature.value(),
+      evaluate.value() ? std::optional(tolerance.value()) : std::nullopt);
   response.set_chunked_content_provider(
       std::string(kNdjsonType),
       [stream](std::size_t offset, httplib::DataSink& sink) {
@@ -181,12 +189,19 @@ void HandleEvaluate(const httplib::Request& request,
                         "the parts 'image' and 'svg' are required"));
     return;
   }
+  const auto tolerance =
+      ParseToleranceParameter(QueryParameter(request, "tolerance"));
+  if (!tolerance.ok()) {
+    SendJsonError(response, kStatusBadRequest, tolerance.error());
+    return;
+  }
   const auto image = DecodeImageOnWhite(*image_bytes);
   if (!image.ok()) {
     SendJsonError(response, kStatusBadRequest, image.error());
     return;
   }
-  const auto evaluation = EvaluateSvg(image.value(), *svg);
+  const auto evaluation =
+      EvaluateSvg(image.value(), *svg, tolerance.value());
   if (!evaluation.ok()) {
     LogWarning("evaluation failed for " + request.remote_addr + ": " +
                evaluation.error().message());

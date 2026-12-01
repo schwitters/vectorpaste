@@ -102,6 +102,40 @@ TEST(ApiMessagesTest, EvaluationJsonWithoutTile) {
   const auto json = nlohmann::json::parse(EvaluationJson(SvgEvaluation{}));
   EXPECT_TRUE(json["worst_tile"].is_null());
   EXPECT_DOUBLE_EQ(json["ssim"].get<double>(), 1.0);
+  EXPECT_EQ(json["verdict"], "match");
+  EXPECT_EQ(json["tolerance_px"], kDefaultMatchRadius);
+}
+
+TEST(ApiMessagesTest, EvaluationJsonReportsVerdictAndTolerance) {
+  SvgEvaluation evaluation;
+  evaluation.metrics.f1 = 0.9;
+  evaluation.metrics.match_radius = 4;
+  const auto json = nlohmann::json::parse(EvaluationJson(evaluation));
+  EXPECT_EQ(json["verdict"], "visible");
+  EXPECT_EQ(json["tolerance_px"], 4);
+}
+
+TEST(ParseToleranceParameterTest, MissingMeansDefault) {
+  const auto options = ParseToleranceParameter(std::nullopt);
+  ASSERT_TRUE(options.ok());
+  EXPECT_EQ(options.value().match_radius, kDefaultMatchRadius);
+}
+
+TEST(ParseToleranceParameterTest, AcceptsWholeNumbersInRange) {
+  EXPECT_EQ(ParseToleranceParameter("0").value().match_radius, 0U);
+  EXPECT_EQ(ParseToleranceParameter("4").value().match_radius, 4U);
+  EXPECT_EQ(ParseToleranceParameter("8").value().match_radius, 8U);
+}
+
+TEST(ParseToleranceParameterTest, RejectsInvalidValues) {
+  EXPECT_FALSE(ParseToleranceParameter("").ok());
+  EXPECT_FALSE(ParseToleranceParameter("-1").ok());
+  EXPECT_FALSE(ParseToleranceParameter("1.5").ok());
+  EXPECT_FALSE(ParseToleranceParameter("abc").ok());
+  const auto too_high = ParseToleranceParameter("9");
+  ASSERT_FALSE(too_high.ok());
+  EXPECT_EQ(too_high.error().message(),
+            "tolerance '9' must be a whole number from 0 to 8");
 }
 
 TEST(ParseFlagParameterTest, Values) {
