@@ -15,6 +15,9 @@ add_executable(unlimited_svg_unit_tests
     api_messages_test.cc
     config_test.cc
     image_decoder_test.cc
+    image_ops_test.cc
+    quality_metrics_test.cc
+    svg_evaluator_test.cc
     text_stream_test.cc)
 target_link_libraries(unlimited_svg_unit_tests PRIVATE unlimited_svg_core GTest::gtest_main)
 unlimited_svg_set_warnings(unlimited_svg_unit_tests)

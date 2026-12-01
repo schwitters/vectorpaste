@@ -23,6 +23,7 @@ struct EngineOptions {
   std::uint32_t context_size = 0;
   std::uint32_t max_tokens = 0;
   std::uint32_t threads = 0;  // 0 = automatic
+  std::uint32_t loop_min_bytes = 0;  // repetition loop detection, 0 = off
   bool print_timings = false;
 };
 

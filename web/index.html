@@ -204,6 +204,7 @@ let controller = null;
 let svgText = "";
 let renderTimer = 0;
 let outUrl = null;
+let preparedInput = null;       // { blob, width, height } as sent to the model
 
 $("temp").addEventListener("input", () => $("temp-v").textContent = (+$("temp").value).toFixed(2));
 $("open").onclick = () => $("file").click();
@@ -266,7 +267,7 @@ async function prepareImage() {
   ctx.imageSmoothingEnabled = !pixel;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(sourceBitmap, 0, 0, W, H);
-  return canvas.convertToBlob({ type: "image/png" });
+  return { blob: await canvas.convertToBlob({ type: "image/png" }), width: W, height: H };
 }
 
 async function convert() {
@@ -287,7 +288,8 @@ async function convert() {
   const t0 = performance.now();
   let summary = null;
   try {
-    const body = await prepareImage();
+    preparedInput = await prepareImage();
+    const body = preparedInput.blob;
     const temp = (+$("temp").value).toFixed(2);
     const res = await fetch(`/api/convert?temperature=${temp}`, {
       method: "POST", body, headers: { "Content-Type": "image/png" }, signal: myController.signal,
@@ -337,13 +339,39 @@ async function convert() {
   render(true);
   if (summary) {
     const total = (performance.now() - t0) / 1000;
-    let note = summary.complete ? "" : " · incomplete (token limit)";
+    let note = summary.complete ? "" :
+      summary.loop ? " · stopped: the model repeated itself (loop)" : " · incomplete (token limit)";
     if (!finalSvg) note += " · no valid SVG";
     else if (finalSvg.repaired) note += " · repaired malformed markup";
     setStatus(`Done in ${total.toFixed(1)} s${note}`, !summary.complete || !finalSvg);
     $("code-info").textContent =
       `${summary.tokens} tokens · ${summary.tokens_per_second.toFixed(0)} tokens/s · ` +
       `image ${summary.prompt_seconds.toFixed(2)} s · ${(svgText.length / 1024).toFixed(1)} KB`;
+    if (finalSvg) evaluateOnServer(deltaGen);
+  }
+}
+
+// Rates the final (possibly repaired) SVG on the server: POST /api/evaluate.
+async function evaluateOnServer(gen) {
+  if (!finalSvg || !preparedInput) return;
+  const input = preparedInput;
+  const form = new FormData();
+  form.append("image", input.blob, "input.png");
+  form.append("svg", finalSvg.svg);
+  qualityNote = "rating on the server …";
+  updateDeltaInfo();
+  try {
+    const res = await fetch("/api/evaluate", { method: "POST", body: form });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    if (gen !== deltaGen) return;
+    serverQuality = { ...json, inputWidth: input.width, inputHeight: input.height };
+    qualityNote = "";
+    drawDelta();
+  } catch (err) {
+    if (gen !== deltaGen) return;
+    qualityNote = "rating failed: " + err.message;
+    updateDeltaInfo();
   }
 }
 
@@ -544,6 +572,9 @@ const DELTA_SIDE = 1024;           // long edge of the comparison grid
 const DELTA_NOISE = 24;            // channel difference below this counts as equal
 const deltaPlaceholder = $("delta-stage").firstElementChild;
 let deltaGen = 0, deltaBusy = false, deltaPending = null, deltaData = null, deltaUrl = null;
+let serverQuality = null;          // metrics of the final SVG from /api/evaluate
+let qualityNote = "";              // progress or error of the server rating
+const TILE_COLOR = "#ae3ec9";
 
 const LEGENDS = {
   heat: `<span><i class="sw" style="background:#e03131"></i>missing in SVG</span>
@@ -561,6 +592,8 @@ function clearDelta() {
   deltaGen++;
   deltaPending = null;
   deltaData = null;
+  serverQuality = null;
+  qualityNote = "";
   deltaZoom.clear(deltaPlaceholder);
   $("delta-info").textContent = "";
   $("delta-legend").innerHTML = "";
@@ -640,7 +673,7 @@ function computeDelta(svgImg, size) {
   // size of the crop in input pixels, for the info line
   const toSrc = sw / iw;
   deltaData = {
-    a, b, cw, ch,
+    a, b, cw, ch, iw, ih, x0, y0,
     mean: sum / n / 255, changed: changed / n,
     srcW: Math.round(cw * toSrc), srcH: Math.round(ch * toSrc),
   };
@@ -678,7 +711,9 @@ async function drawDelta() {
     o[i] = r; o[i + 1] = g; o[i + 2] = bl; o[i + 3] = 255;
   }
   const cv = new OffscreenCanvas(cw, ch);
-  cv.getContext("2d").putImageData(out, 0, 0);
+  const ctx = cv.getContext("2d");
+  ctx.putImageData(out, 0, 0);
+  drawWorstTile(ctx);
   const blob = await cv.convertToBlob({ type: "image/png" });
   const url = URL.createObjectURL(blob);
   const img = new Image();
@@ -689,10 +724,66 @@ async function drawDelta() {
   if (deltaUrl) URL.revokeObjectURL(deltaUrl);
   deltaUrl = url;
   deltaZoom.show(img, cw, ch);
-  $("delta-legend").innerHTML = LEGENDS[mode];
-  $("delta-info").textContent =
-    `Ø ${(deltaData.mean * 100).toFixed(1)} % · ${(deltaData.changed * 100).toFixed(1)} % of pixels differ · ` +
-    `crop ${deltaData.srcW} × ${deltaData.srcH} px`;
+  $("delta-legend").innerHTML = LEGENDS[mode] + (worstTile() ?
+    `<span><i class="sw" style="background:transparent;outline:2px dashed ${TILE_COLOR};outline-offset:-2px"></i>worst tile</span>` : "");
+  updateDeltaInfo();
+}
+
+// Worst tile reported by the server, if it is worth marking.
+function worstTile() {
+  const tile = serverQuality?.worst_tile;
+  return tile && tile.error > 0 ? tile : null;
+}
+
+// Outlines the worst tile; the server reports it in pixels of the prepared input.
+function drawWorstTile(ctx) {
+  const tile = worstTile();
+  if (!tile || !deltaData) return;
+  const sx = deltaData.iw / serverQuality.inputWidth, sy = deltaData.ih / serverQuality.inputHeight;
+  const lw = Math.max(1, Math.round(Math.max(deltaData.cw, deltaData.ch) / 250));
+  const x = tile.x * sx - deltaData.x0 + lw / 2, y = tile.y * sy - deltaData.y0 + lw / 2;
+  const w = tile.width * sx - lw, h = tile.height * sy - lw;
+  // white underlay keeps the dashed outline visible on any heatmap colour
+  ctx.lineWidth = lw * 2;
+  ctx.strokeStyle = "#fff";
+  ctx.strokeRect(x, y, w, h);
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = TILE_COLOR;
+  ctx.setLineDash([lw * 3, lw * 2]);
+  ctx.strokeRect(x, y, w, h);
+}
+
+const pct = (v) => (v * 100).toFixed(1) + " %";
+
+// Live statistics while generating; the server's metrics once the SVG is final.
+function updateDeltaInfo() {
+  const info = $("delta-info");
+  if (!deltaData) { info.textContent = qualityNote; return; }
+  const live = `Ø ${pct(deltaData.mean)} · ${pct(deltaData.changed)} of pixels differ · ` +
+               `crop ${deltaData.srcW} × ${deltaData.srcH} px`;
+  const q = serverQuality;
+  if (!q) {
+    info.textContent = qualityNote ? `${live} · ${qualityNote}` : live;
+    info.title = "";
+    return;
+  }
+  const tile = worstTile();
+  info.textContent =
+    `F1 ${pct(q.f1)} · missing ${pct(q.missing_ratio)} · extra ${pct(q.extra_ratio)} · ` +
+    `edges ${pct(q.edge_error)} · SSIM ${q.ssim.toFixed(3)} · ΔE ${q.mean_delta_e.toFixed(1)}` +
+    (tile ? ` · worst tile ${pct(tile.error)}` : "");
+  info.title =
+    "Server rating (POST /api/evaluate)\n" +
+    "missing: share of the input's foreground without SVG foreground within 2 px\n" +
+    "extra: share of the SVG's foreground without input foreground within 2 px\n" +
+    "F1: harmonic mean of 1 − missing and 1 − extra\n" +
+    "edges: edge pixels without a counterpart within 2 px\n" +
+    "SSIM: structural similarity of the luminance (1 = identical)\n" +
+    `ΔE: mean CIEDE2000 colour difference of flat areas (p95 ${q.p95_delta_e.toFixed(1)}, ` +
+    `${pct(q.visible_color_ratio)} clearly visible > 5)\n` +
+    "worst tile: unmatched foreground in the worst 64 px tile\n" +
+    `SVG: ${q.svg_paths} paths, ${q.svg_elements} elements, ${(q.svg_bytes / 1024).toFixed(1)} KB\n` +
+    `live: ${live}`;
 }
 $("delta-mode").value = localStorage.getItem("usvg-delta-mode") || "heat";
 $("delta-mode").onchange = () => {

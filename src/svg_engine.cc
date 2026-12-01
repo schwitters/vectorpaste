@@ -271,6 +271,7 @@ Result<ConversionSummary> SvgEngine::Convert(const RgbImage& image,
   summary.outcome = ConversionOutcome::kTokenLimit;
   PieceBuffer buffer(sink);
   SvgEndDetector end_detector;
+  RepetitionDetector loop_detector(options_.loop_min_bytes);
   const auto context_size = static_cast<llama_pos>(llama_n_ctx(context));
   std::array<char, kPieceBufferSize> piece{};
 
@@ -292,6 +293,15 @@ Result<ConversionSummary> SvgEngine::Convert(const RgbImage& image,
 
     if (end_detector.Append(text_piece)) {
       summary.outcome = ConversionOutcome::kComplete;
+      break;
+    }
+    if (const auto loop = loop_detector.Append(text_piece); loop.has_value()) {
+      LogWarning("repetition loop detected after " +
+                 std::to_string(summary.generated_tokens) + " tokens (period " +
+                 std::to_string(loop->period) + " bytes, " +
+                 std::to_string(loop->repeated_bytes) + " bytes repeated)");
+      summary.outcome = ConversionOutcome::kRepetitionLoop;
+      summary.loop_period = loop->period;
       break;
     }
     if (!buffer.FlushIfDue()) {

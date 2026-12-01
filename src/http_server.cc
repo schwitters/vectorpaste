@@ -11,6 +11,7 @@
 #include "api_messages.h"
 #include "image_decoder.h"
 #include "logging.h"
+#include "svg_evaluator.h"
 #include "web_index.h"  // generated: kWebIndexHtml, kWebIndexHtmlSize
 
 namespace unlimited_svg {
@@ -42,6 +43,8 @@ std::string_view OutcomeName(ConversionOutcome outcome) {
       return "stopped at the token limit";
     case ConversionOutcome::kAborted:
       return "aborted by the client";
+    case ConversionOutcome::kRepetitionLoop:
+      return "stopped in a repetition loop";
   }
   return "ended";
 }
@@ -52,11 +55,26 @@ std::optional<std::string> QueryParameter(const httplib::Request& request,
   return request.get_param_value(name);
 }
 
+// Rates the generated text; the summary line carries the result.
+Result<SvgEvaluation> EvaluateGeneratedText(const RgbImage& image,
+                                            std::string_view text) {
+  const std::optional<std::string> svg = CompleteSvgMarkup(text);
+  if (!svg.has_value()) {
+    return Error(ErrorCode::kInvalidArgument,
+                 "the generated text contains no <svg> element");
+  }
+  return EvaluateSvg(image, *svg);
+}
+
 // Streams one conversion as NDJSON. Runs on a worker thread; owns its input.
 class ConversionStream {
  public:
-  ConversionStream(SvgEngine& engine, RgbImage image, Temperature temperature)
-      : engine_(engine), image_(std::move(image)), temperature_(temperature) {}
+  ConversionStream(SvgEngine& engine, RgbImage image, Temperature temperature,
+                   bool evaluate)
+      : engine_(engine),
+        image_(std::move(image)),
+        temperature_(temperature),
+        evaluate_(evaluate) {}
 
   // Content provider callback; produces the whole response in one call.
   bool operator()(std::size_t /*offset*/, httplib::DataSink& sink) {
@@ -66,14 +84,22 @@ class ConversionStream {
     if (!write(StatusLine(engine_.IsBusy()))) {
       return false;
     }
+    std::string generated;  // kept only when an evaluation was requested
     const auto summary = engine_.Convert(
-        image_, temperature_,
-        [&write](std::string_view piece) { return write(TextLine(piece)); });
+        image_, temperature_, [&](std::string_view piece) {
+          if (evaluate_) generated.append(piece);
+          return write(TextLine(piece));
+        });
     if (summary.ok()) {
+      std::optional<Result<SvgEvaluation>> evaluation;
+      if (evaluate_ &&
+          summary.value().outcome != ConversionOutcome::kAborted) {
+        evaluation = EvaluateGeneratedText(image_, generated);
+      }
       LogInfo("conversion " +
               std::string(OutcomeName(summary.value().outcome)) + ": " +
               std::to_string(summary.value().generated_tokens) + " tokens");
-      if (!write(SummaryLine(summary.value()))) {
+      if (!write(SummaryLine(summary.value(), evaluation))) {
         LogDebug("client disconnected before the summary was sent");
       }
     } else {
@@ -90,6 +116,7 @@ class ConversionStream {
   SvgEngine& engine_;
   RgbImage image_;
   Temperature temperature_;
+  bool evaluate_;
 };
 
 void HandleConvert(SvgEngine& engine, const httplib::Request& request,
@@ -98,6 +125,12 @@ void HandleConvert(SvgEngine& engine, const httplib::Request& request,
       ParseTemperatureParameter(QueryParameter(request, "temperature"));
   if (!temperature.ok()) {
     SendJsonError(response, kStatusBadRequest, temperature.error());
+    return;
+  }
+  const auto evaluate =
+      ParseFlagParameter("evaluate", QueryParameter(request, "evaluate"));
+  if (!evaluate.ok()) {
+    SendJsonError(response, kStatusBadRequest, evaluate.error());
     return;
   }
   auto image = DecodeImageOnWhite(request.body);
@@ -113,12 +146,57 @@ void HandleConvert(SvgEngine& engine, const httplib::Request& request,
   response.set_header("Cache-Control", "no-cache");
   // httplib copies the provider; shared_ptr keeps the image alive once.
   auto stream = std::make_shared<ConversionStream>(
-      engine, std::move(image).value(), temperature.value());
+      engine, std::move(image).value(), temperature.value(), evaluate.value());
   response.set_chunked_content_provider(
       std::string(kNdjsonType),
       [stream](std::size_t offset, httplib::DataSink& sink) {
         return (*stream)(offset, sink);
       });
+}
+
+// Content of a multipart part sent either as a file or as a plain field.
+std::optional<std::string> MultipartPart(const httplib::Request& request,
+                                         const std::string& name) {
+  if (request.form.has_file(name)) return request.form.get_file(name).content;
+  if (request.form.has_field(name)) return request.form.get_field(name);
+  return std::nullopt;
+}
+
+// POST /api/evaluate, multipart/form-data with the parts "image" (the input
+// image) and "svg" (the markup to rate).
+void HandleEvaluate(const httplib::Request& request,
+                    httplib::Response& response) {
+  if (!request.is_multipart_form_data()) {
+    SendJsonError(response, kStatusBadRequest,
+                  Error(ErrorCode::kInvalidArgument,
+                        "expected multipart/form-data with the parts "
+                        "'image' and 'svg'"));
+    return;
+  }
+  const std::optional<std::string> image_bytes = MultipartPart(request, "image");
+  const std::optional<std::string> svg = MultipartPart(request, "svg");
+  if (!image_bytes.has_value() || !svg.has_value()) {
+    SendJsonError(response, kStatusBadRequest,
+                  Error(ErrorCode::kInvalidArgument,
+                        "the parts 'image' and 'svg' are required"));
+    return;
+  }
+  const auto image = DecodeImageOnWhite(*image_bytes);
+  if (!image.ok()) {
+    SendJsonError(response, kStatusBadRequest, image.error());
+    return;
+  }
+  const auto evaluation = EvaluateSvg(image.value(), *svg);
+  if (!evaluation.ok()) {
+    LogWarning("evaluation failed for " + request.remote_addr + ": " +
+               evaluation.error().message());
+    SendJsonError(response, kStatusBadRequest, evaluation.error());
+    return;
+  }
+  LogDebug("evaluated SVG in " +
+           std::to_string(evaluation.value().duration.count()) + " s");
+  response.set_content(EvaluationJson(evaluation.value()),
+                       std::string(kJsonType));
 }
 
 void RegisterRoutes(httplib::Server& server, const ServerConfig& config,
@@ -138,6 +216,7 @@ void RegisterRoutes(httplib::Server& server, const ServerConfig& config,
                         httplib::Response& response) {
                 HandleConvert(engine, request, response);
               });
+  server.Post("/api/evaluate", HandleEvaluate);
   // System boundary: translate any exception from a handler into a 500.
   server.set_exception_handler([](const httplib::Request& request,
                                   httplib::Response& response,

@@ -4,6 +4,7 @@
 #define UNLIMITED_SVG_CONVERSION_TYPES_H_
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string_view>
@@ -31,12 +32,14 @@ enum class ConversionOutcome {
   kComplete,    // the model closed the SVG or emitted end-of-generation
   kTokenLimit,  // stopped at max_tokens or at the context size
   kAborted,     // the piece sink asked to stop (client went away)
+  kRepetitionLoop,  // stopped because the model repeated itself endlessly
 };
 
 struct ConversionSummary {
   ConversionOutcome outcome = ConversionOutcome::kComplete;
   std::uint32_t prompt_tokens = 0;
   std::uint32_t generated_tokens = 0;
+  std::size_t loop_period = 0;  // bytes, set for kRepetitionLoop
   std::chrono::duration<double> prompt_time{0};
   std::chrono::duration<double> generation_time{0};
 

@@ -45,6 +45,17 @@ TEST(ApiMessagesTest, SummaryLine) {
   EXPECT_DOUBLE_EQ(json["tokens_per_second"].get<double>(), 250.0);
 }
 
+TEST(ApiMessagesTest, SummaryLineReportsLoop) {
+  ConversionSummary summary;
+  summary.outcome = ConversionOutcome::kRepetitionLoop;
+  summary.loop_period = 2;
+  const auto json = ParseLine(SummaryLine(summary));
+  EXPECT_EQ(json["loop"], true);
+  EXPECT_EQ(json["complete"], false);
+  EXPECT_EQ(json["loop_period"], 2);
+  EXPECT_FALSE(ParseLine(SummaryLine(ConversionSummary{})).contains("loop_period"));
+}
+
 TEST(ApiMessagesTest, ErrorLine) {
   const auto json =
       ParseLine(ErrorLine(Error(ErrorCode::kInvalidArgument, "bad image")));
@@ -57,6 +68,49 @@ TEST(ApiMessagesTest, ServerStatusShowsOnlyTheModelFileName) {
   EXPECT_EQ(json["model"], "model.gguf");
   EXPECT_EQ(json["busy"], true);
   EXPECT_EQ(json["max_tokens"], 30000);
+}
+
+TEST(ApiMessagesTest, SummaryLineWithQuality) {
+  ConversionSummary summary;
+  SvgEvaluation evaluation;
+  evaluation.metrics.f1 = 0.75;
+  evaluation.worst_tile_in_input = TileFinding{PixelRect{1, 2, 3, 4}, 0.5};
+  evaluation.svg.paths = 7;
+  const auto json = ParseLine(SummaryLine(summary, evaluation));
+  EXPECT_DOUBLE_EQ(json["quality"]["f1"].get<double>(), 0.75);
+  EXPECT_EQ(json["quality"]["worst_tile"]["x"], 1);
+  EXPECT_DOUBLE_EQ(json["quality"]["worst_tile"]["error"].get<double>(), 0.5);
+  EXPECT_EQ(json["quality"]["svg_paths"], 7);
+  EXPECT_FALSE(json.contains("quality_error"));
+}
+
+TEST(ApiMessagesTest, SummaryLineWithQualityError) {
+  const std::optional<Result<SvgEvaluation>> failed =
+      Result<SvgEvaluation>(Error(ErrorCode::kInvalidArgument, "no svg"));
+  const auto json = ParseLine(SummaryLine(ConversionSummary{}, failed));
+  EXPECT_EQ(json["quality_error"], "no svg");
+  EXPECT_FALSE(json.contains("quality"));
+}
+
+TEST(ApiMessagesTest, SummaryLineWithoutEvaluationHasNoQuality) {
+  const auto json = ParseLine(SummaryLine(ConversionSummary{}));
+  EXPECT_FALSE(json.contains("quality"));
+  EXPECT_FALSE(json.contains("quality_error"));
+}
+
+TEST(ApiMessagesTest, EvaluationJsonWithoutTile) {
+  const auto json = nlohmann::json::parse(EvaluationJson(SvgEvaluation{}));
+  EXPECT_TRUE(json["worst_tile"].is_null());
+  EXPECT_DOUBLE_EQ(json["ssim"].get<double>(), 1.0);
+}
+
+TEST(ParseFlagParameterTest, Values) {
+  EXPECT_FALSE(ParseFlagParameter("evaluate", std::nullopt).value());
+  EXPECT_TRUE(ParseFlagParameter("evaluate", "").value());
+  EXPECT_TRUE(ParseFlagParameter("evaluate", "true").value());
+  EXPECT_TRUE(ParseFlagParameter("evaluate", "1").value());
+  EXPECT_FALSE(ParseFlagParameter("evaluate", "False").value());
+  EXPECT_FALSE(ParseFlagParameter("evaluate", "maybe").ok());
 }
 
 TEST(ParseTemperatureParameterTest, MissingMeansGreedy) {

@@ -3,8 +3,11 @@
 // Routes:
 //   GET  /             web UI
 //   GET  /api/status   model name, busy flag, token limit (JSON)
-//   POST /api/convert  body = image bytes, query ?temperature=0.0;
-//                      response = NDJSON stream (see api_messages.h)
+//   POST /api/convert  body = image bytes, query ?temperature=0.0 and
+//                      ?evaluate=true; response = NDJSON stream (see
+//                      api_messages.h)
+//   POST /api/evaluate multipart/form-data: "image" + "svg"; response =
+//                      quality metrics (JSON)
 
 #ifndef UNLIMITED_SVG_HTTP_SERVER_H_
 #define UNLIMITED_SVG_HTTP_SERVER_H_

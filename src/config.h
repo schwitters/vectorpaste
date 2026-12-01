@@ -29,6 +29,7 @@ struct ServerConfig {
   std::uint32_t context_size = 32768;
   std::uint32_t max_tokens = 30000;   // generated tokens per image
   std::uint32_t threads = 0;          // 0 = let llama.cpp decide
+  std::uint32_t loop_min_bytes = 512; // repetition loop detection, 0 = off
   bool verbose = false;
 };
 

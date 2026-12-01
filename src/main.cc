@@ -60,6 +60,7 @@ int Run(const std::vector<std::string>& arguments,
   options.context_size = config.context_size;
   options.max_tokens = config.max_tokens;
   options.threads = config.threads;
+  options.loop_min_bytes = config.loop_min_bytes;
   options.print_timings = config.verbose;
   auto engine = unlimited_svg::SvgEngine::Create(options);
   if (!engine.ok()) {

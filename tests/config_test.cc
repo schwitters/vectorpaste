@@ -55,7 +55,17 @@ TEST_F(ConfigTest, Defaults) {
   EXPECT_EQ(config.context_size, 32768U);
   EXPECT_EQ(config.max_tokens, 30000U);
   EXPECT_EQ(config.threads, 0U);
+  EXPECT_EQ(config.loop_min_bytes, 512U);
   EXPECT_FALSE(config.verbose);
+}
+
+TEST_F(ConfigTest, LoopDetectionOption) {
+  EXPECT_EQ(Load(WithRequired({"--loop-min-bytes", "0"})).value().config
+                .loop_min_bytes,
+            0U);
+  environment_ = {{"UNLIMITED_SVG_LOOP_MIN_BYTES", "2048"}};
+  EXPECT_EQ(Load(kRequired).value().config.loop_min_bytes, 2048U);
+  EXPECT_FALSE(Load(WithRequired({"--loop-min-bytes", "100000"})).ok());
 }
 
 TEST_F(ConfigTest, LongAndShortOptions) {
@@ -194,7 +204,8 @@ TEST(UsageTextTest, ListsEveryOptionWithItsEnvironmentVariable) {
        {"--config", "UNLIMITED_SVG_CONFIG", "--model", "UNLIMITED_SVG_MODEL",
         "--mmproj", "--host", "--port", "--gpu-layers",
         "UNLIMITED_SVG_GPU_LAYERS", "--context-size", "--max-tokens",
-        "--threads", "--verbose", "--help"}) {
+        "--threads", "--loop-min-bytes", "UNLIMITED_SVG_LOOP_MIN_BYTES",
+        "--verbose", "--help"}) {
     EXPECT_NE(usage.find(expected), std::string::npos) << expected;
   }
 }

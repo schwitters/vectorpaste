@@ -7,3 +7,5 @@
 /test/
 # local Python environment for the GGUF conversion
 /.venv*/
+# real-world sample images (local only)
+/scatch/

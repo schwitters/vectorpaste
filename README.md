@@ -24,11 +24,15 @@ Browser (web/index.html)                    unlimited-svg-server (C++)
 | `src/http_server.*`, `src/api_messages.*` | HTTP routes and NDJSON messages |
 | `src/image_decoder.*` | Image decoding, alpha composited onto white |
 | `src/text_stream.*` | UTF-8-safe streaming, detection of `</svg>` |
+| `src/svg_evaluator.*`, `src/quality_metrics.*` | Quality rating of an SVG against its input image |
+| `src/svg_rasterizer.*`, `src/image_ops.*` | SVG rendering (lunasvg), cropping and resampling |
 | `src/status.h`, `src/logging.*` | `Result`/`Status` error handling, central logging |
 | `web/index.html` | Web UI, embedded into the executable at build time |
 | `tests/` | Unit tests (GoogleTest) and smoke tests of the executable (CTest) |
 | `patches/` | Required llama.cpp changes and the llama.cpp commit they apply to |
 | `cmake/` | Helper scripts: embedding the UI, applying the patch |
+| `tools/compare_models.py` | Compares servers (e.g. BF16 vs. Q8_0) on an image folder via the REST API |
+| `tools/rasterize_svgs.py` | Builds a test corpus by rendering existing SVG files to PNG |
 | `doc/coding_c++20.md` | Coding guidelines of this project |
 
 Not under version control: `model/` (original Hugging Face repo), `space/` (original HF Space,
@@ -43,11 +47,12 @@ CMake fetches all dependencies with `FetchContent` at pinned versions and SHA-25
 | llama.cpp | commit in `patches/LLAMA_CPP_COMMIT` | always fetched; `patches/llama.cpp-unlimited-svg.patch` is applied automatically |
 | cpp-httplib | 0.69.0 | `find_package(httplib)` first |
 | nlohmann/json | 3.12.0 (≥ 3.11 accepted) | `find_package(nlohmann_json)` first |
+| lunasvg (with plutovg) | 3.5.0 | `find_package(lunasvg)` first; renders SVG for the quality rating |
 | GoogleTest | 1.17.0 | `find_package(GTest)` first, tests only |
 | stb_image | from llama.cpp (`vendor/stb`) | |
 
 Because `find_package` is tried first, a vcpkg toolchain (or a system package) can provide
-cpp-httplib, nlohmann/json and GoogleTest. llama.cpp needs the patch and is therefore always
+cpp-httplib, nlohmann/json, lunasvg and GoogleTest. llama.cpp needs the patch and is therefore always
 fetched; `-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=<dir>` uses a local, already patched checkout instead.
 Applying the patch needs Git (`git apply`).
 
@@ -112,7 +117,7 @@ ctest --test-dir build -C Release
 ```
 
 With vcpkg, add `-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake`; installed
-ports (`cpp-httplib`, `nlohmann-json`, `gtest`) are then used instead of downloads.
+ports (`cpp-httplib`, `nlohmann-json`, `lunasvg`, `gtest`) are then used instead of downloads.
 
 Result: `build\bin\Release\unlimited-svg-server.exe`, statically linked by default
 (`UNLIMITED_SVG_STATIC=ON`). With CUDA the executable additionally needs the CUDA runtime DLLs
@@ -168,6 +173,7 @@ Precedence: defaults < config file < environment < command line.
 | `--context-size N`, `-c` | `UNLIMITED_SVG_CONTEXT_SIZE` | `32768` | Context size in tokens (≥ 2048) |
 | `--max-tokens N`, `-n` | `UNLIMITED_SVG_MAX_TOKENS` | `30000` | Maximum generated tokens per image |
 | `--threads N`, `-t` | `UNLIMITED_SVG_THREADS` | `0` (automatic) | CPU threads |
+| `--loop-min-bytes N` | `UNLIMITED_SVG_LOOP_MIN_BYTES` | `512` | Stop when the output repeats itself over N bytes, `0` = off (see below) |
 | `--verbose`, `-v` | `UNLIMITED_SVG_VERBOSE` | off | Verbose logging including llama.cpp output |
 
 Config file example; the keys are the long option names, and relative paths are resolved against
@@ -211,8 +217,10 @@ Invalid values, unknown options and unknown config keys stop the program with an
   - *Difference*: |input − SVG| per channel, amplified 4×
   - *Input only* / *SVG only*: to flip between both in the same crop
 
-  Below it are the mean deviation and the share of differing pixels. The delta updates live during
-  generation and can be zoomed and panned like the SVG view.
+  While generating, the delta updates live and shows the mean deviation and the share of differing
+  pixels. Once the SVG is final, the page has it rated on the server (`/api/evaluate`) and shows
+  the quality metrics instead (see below; the tooltip explains them). The worst tile is outlined
+  with a dashed purple frame. The delta can be zoomed and panned like the SVG view.
 
 ## API
 
@@ -230,4 +238,57 @@ or `{"error":"..."}`. An image that cannot be decoded, an image with an edge lon
 16384 px or an invalid temperature (allowed: 0–2) is answered with HTTP 400 and `{"error":"..."}`.
 Requests are processed one after another. If the client closes the connection, generation stops.
 
+**Repetition loops**: occasionally the model gets stuck and repeats the same text (e.g. `0 0 0 …`)
+until the token limit. The server watches the end of the output: if one unit of 1–1024 bytes is
+repeated at least 4 times over at least `--loop-min-bytes` bytes (default 512), generation stops and
+the summary contains `"loop":true` and `"loop_period"` (bytes). Legitimate SVG rarely repeats
+identical bytes that long because coordinates change. The SVG is then incomplete; the web UI and
+the rating close the open elements.
+
 `GET /api/status` returns `{"model":"<file name>","busy":false,"max_tokens":30000}`.
+
+### Quality rating
+
+`/api/convert?evaluate=true` adds the rating of the generated SVG to the summary line as
+`"quality":{...}` (or `"quality_error":"..."`, e.g. for markup the renderer cannot parse).
+An existing SVG is rated with:
+
+```bash
+curl -F image=@input.png -F svg=@result.svg http://127.0.0.1:8765/api/evaluate
+```
+
+Both images are compared on a common grid (long edge 1024 px). The input is placed centred in the
+SVG frame as the model sees it; anything the SVG draws outside the input is ignored. The approach
+follows the visual checks of libodtrender: foreground (any channel < 245) is matched in both
+directions with a tolerance of 2 px and normalised by the foreground, so white space cannot dilute
+errors, and each 64 px tile is rated separately, so a small missing object cannot hide.
+
+| Field | Meaning |
+|---|---|
+| `missing_ratio` / `recall` | share of the input's foreground without SVG foreground within 2 px / 1 − that |
+| `extra_ratio` / `precision` | share of the SVG's foreground without input foreground within 2 px / 1 − that |
+| `f1` | harmonic mean of recall and precision |
+| `edge_error` | edge pixels (contrast > 32 to a neighbour) of both images without a counterpart within 2 px |
+| `worst_tile` | 64 px tile (in input pixels) with the largest share of unmatched foreground, `error` = that share |
+| `ssim` | structural similarity of the luminance inside the content bounding box (1 = identical) |
+| `mean_delta_e`, `p95_delta_e` | CIEDE2000 colour difference of foreground away from edges (flat areas) |
+| `visible_color_ratio` | share of those pixels with ΔE > 5 (clearly visible) |
+| `mean_absolute_error` | mean largest channel difference / 255 inside the content box |
+| `svg_bytes`, `svg_elements`, `svg_paths` | size and complexity of the SVG |
+
+These limits are engineering choices, not a validated perceptual model; calibrate thresholds
+against images you have judged yourself. The server renders with lunasvg, which may differ from
+browsers in details (text needs fonts, filters are partly supported); markup that only the
+browser's HTML parser can repair is reported as `quality_error`.
+
+### Comparing models
+
+```bash
+build/bin/unlimited-svg-server --model gguf/unlimited-svg-q8_0.gguf --mmproj gguf/unlimited-svg-mmproj-bf16.gguf --port 8766 &
+python tools/compare_models.py --corpus test/corpus \
+    --server BF16=http://127.0.0.1:8765 --server Q8_0=http://127.0.0.1:8766 --out test/compare
+```
+
+The tool writes `report.md` (aggregate and per-image metrics), `results.json` and every generated
+SVG to the output folder. Images up to 256 px are enlarged to 2048 px with nearest neighbour first,
+as the web UI does.

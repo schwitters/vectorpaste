@@ -20,6 +20,7 @@ constexpr std::uint32_t kMaxGpuLayers = 10000;
 constexpr std::uint32_t kMinContextSize = 2048;
 constexpr std::uint32_t kMaxContextSize = 1U << 20U;
 constexpr std::uint32_t kMaxThreads = 1024;
+constexpr std::uint32_t kMaxLoopMinBytes = 1U << 16U;
 
 using Applier = Status (*)(ServerConfig& config, std::string_view value,
                            const std::filesystem::path& base_directory);
@@ -148,6 +149,15 @@ Status ApplyThreads(ServerConfig& config, std::string_view value,
   return Status::Ok();
 }
 
+Status ApplyLoopMinBytes(ServerConfig& config, std::string_view value,
+                         const std::filesystem::path& /*base*/) {
+  const auto bytes =
+      ParseUnsigned("--loop-min-bytes", value, 0, kMaxLoopMinBytes);
+  if (!bytes.ok()) return bytes.error();
+  config.loop_min_bytes = bytes.value();
+  return Status::Ok();
+}
+
 Status ApplyVerbose(ServerConfig& config, std::string_view value,
                     const std::filesystem::path& /*base*/) {
   const auto verbose = ParseBool("--verbose", value);
@@ -157,7 +167,7 @@ Status ApplyVerbose(ServerConfig& config, std::string_view value,
 }
 
 // --config and --help are handled separately; they are not part of this table.
-constexpr std::array<OptionSpec, 9> kOptions = {{
+constexpr std::array<OptionSpec, 10> kOptions = {{
     {"model", "-m", false, "FILE", "language model GGUF (required)",
      ApplyModel},
     {"mmproj", "", false, "FILE", "vision projector GGUF (required)",
@@ -174,6 +184,9 @@ constexpr std::array<OptionSpec, 9> kOptions = {{
      "maximum generated tokens per image (default 30000)", ApplyMaxTokens},
     {"threads", "-t", false, "N", "CPU threads (default 0 = automatic)",
      ApplyThreads},
+    {"loop-min-bytes", "", false, "N",
+     "stop when the output repeats itself over N bytes (default 512, 0 = off)",
+     ApplyLoopMinBytes},
     {"verbose", "-v", true, "", "verbose logging including llama.cpp output",
      ApplyVerbose},
 }};

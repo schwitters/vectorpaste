@@ -77,7 +77,17 @@ FetchContent_Declare(httplib
     EXCLUDE_FROM_ALL
     FIND_PACKAGE_ARGS CONFIG)
 
-FetchContent_MakeAvailable(llama_cpp nlohmann_json httplib)
+# SVG renderer for the quality evaluation (MIT, bundles plutovg)
+set(LUNASVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(lunasvg
+    URL "https://github.com/sammycage/lunasvg/archive/refs/tags/v3.5.0.tar.gz"
+    URL_HASH SHA256=1abf1472ee6c4d19797916e8cc3c2e4b628e0d81178ffac60bdb0d457e32c690
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SYSTEM
+    EXCLUDE_FROM_ALL
+    FIND_PACKAGE_ARGS 3.0 CONFIG)
+
+FetchContent_MakeAvailable(llama_cpp nlohmann_json httplib lunasvg)
 
 # --- embedded web UI ------------------------------------------------------------
 set(WEB_INDEX "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html")
@@ -107,11 +117,15 @@ add_library(unlimited_svg_core STATIC
     src/config.cc
     src/conversion_types.cc
     src/image_decoder.cc
+    src/image_ops.cc
     src/logging.cc
+    src/quality_metrics.cc
+    src/svg_evaluator.cc
+    src/svg_rasterizer.cc
     src/text_stream.cc)
 target_include_directories(unlimited_svg_core PUBLIC src)
 target_compile_features(unlimited_svg_core PUBLIC cxx_std_20)
-target_link_libraries(unlimited_svg_core PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(unlimited_svg_core PUBLIC nlohmann_json::nlohmann_json PRIVATE lunasvg::lunasvg)
 # stb_image.h comes with llama.cpp (vendor/stb); included as a system header so
 # its internal warnings do not drown the project's own.
 get_target_property(STB_INCLUDE_DIRS vendor::stb INTERFACE_INCLUDE_DIRECTORIES)

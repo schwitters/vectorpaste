@@ -1,5 +1,6 @@
 #include "text_stream.h"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace unlimited_svg {
@@ -42,6 +43,45 @@ bool SvgEndDetector::Append(std::string_view piece) {
     tail_.erase(0, tail_.size() - kTailSize);
   }
   return found;
+}
+
+RepetitionDetector::RepetitionDetector(std::size_t min_repeated_bytes)
+    : min_repeated_bytes_(min_repeated_bytes),
+      window_size_(std::max(min_repeated_bytes, kMinRepeats * kMaxPeriod)) {}
+
+std::optional<RepetitionLoop> RepetitionDetector::Append(
+    std::string_view piece) {
+  if (min_repeated_bytes_ == 0) return std::nullopt;
+  tail_.append(piece);
+  // Keep at most two windows; trimming in larger steps keeps it cheap.
+  if (tail_.size() > 2 * window_size_) {
+    tail_.erase(0, tail_.size() - window_size_);
+  }
+  bytes_since_check_ += piece.size();
+  if (bytes_since_check_ < kCheckInterval) return std::nullopt;
+  bytes_since_check_ = 0;
+  return FindLoop();
+}
+
+std::optional<RepetitionLoop> RepetitionDetector::FindLoop() const {
+  const std::size_t size = tail_.size();
+  const std::size_t max_period = std::min(kMaxPeriod, size / kMinRepeats);
+  for (std::size_t period = 1; period <= max_period; ++period) {
+    const std::size_t required =
+        std::max(min_repeated_bytes_, kMinRepeats * period);
+    if (required > size) continue;
+    // Length of the tail in which every byte equals the byte one period
+    // earlier; the repeating region is that plus one period.
+    std::size_t matching = 0;
+    while (matching + period < required &&
+           tail_[size - 1 - matching] == tail_[size - 1 - matching - period]) {
+      ++matching;
+    }
+    if (matching + period >= required) {
+      return RepetitionLoop{period, matching + period};
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace unlimited_svg
