@@ -7,7 +7,7 @@
 #include "svg_rasterizer.h"
 #include "test_images.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 using testing::FillRect;
@@ -135,4 +135,4 @@ TEST(EvaluateSvgTest, RejectsUnparsableSvg) {
 }
 
 }  // namespace
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

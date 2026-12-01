@@ -8,7 +8,7 @@
 #include <numbers>
 #include <vector>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 constexpr std::size_t kChannels = 3;
@@ -447,4 +447,4 @@ Result<QualityMetrics> CompareImages(const RgbImage& reference,
   return metrics;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

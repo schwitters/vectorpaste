@@ -11,7 +11,7 @@
 #include "mtmd.h"
 #include "text_stream.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 // Prompt of the reference pipeline: "<image> SVG:". mtmd replaces its own
@@ -331,4 +331,4 @@ Result<ConversionSummary> SvgEngine::Convert(const RgbImage& image,
   return summary;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

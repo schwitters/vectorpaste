@@ -12,7 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 constexpr std::uint32_t kMaxGpuLayers = 10000;
@@ -431,4 +431,4 @@ std::string UsageText(std::string_view program_name) {
   return text;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

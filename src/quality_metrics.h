@@ -10,8 +10,8 @@
 // The limits behind these numbers are engineering choices, not a validated
 // perceptual model.
 
-#ifndef UNLIMITED_SVG_QUALITY_METRICS_H_
-#define UNLIMITED_SVG_QUALITY_METRICS_H_
+#ifndef VECTORPASTE_QUALITY_METRICS_H_
+#define VECTORPASTE_QUALITY_METRICS_H_
 
 #include <cstdint>
 #include <optional>
@@ -20,7 +20,7 @@
 #include "image_ops.h"
 #include "status.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // A pixel is foreground if any channel is darker than this.
 inline constexpr std::uint8_t kInkThreshold = 245;
@@ -82,6 +82,6 @@ struct LabColor {
 // CIEDE2000 colour difference (Sharma, Wu, Dalal 2005; kL = kC = kH = 1).
 [[nodiscard]] double DeltaE2000(const LabColor& first, const LabColor& second);
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_QUALITY_METRICS_H_
+#endif  // VECTORPASTE_QUALITY_METRICS_H_

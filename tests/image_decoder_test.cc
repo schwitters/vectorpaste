@@ -6,7 +6,7 @@
 
 #include <gtest/gtest.h>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 // 3x1 RGBA PNG: opaque red, fully transparent black, half transparent black.
@@ -69,4 +69,4 @@ TEST(DecodeImageOnWhiteTest, RejectsOversizedImage) {
 }
 
 }  // namespace
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

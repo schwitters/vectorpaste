@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 constexpr std::size_t kMaxUtf8SequenceLength = 4;
@@ -84,4 +84,4 @@ std::optional<RepetitionLoop> RepetitionDetector::FindLoop() const {
   return std::nullopt;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

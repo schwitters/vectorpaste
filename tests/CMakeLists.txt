@@ -11,7 +11,7 @@ FetchContent_MakeAvailable(googletest)
 include(GoogleTest)
 
 # --- unit tests -----------------------------------------------------------------
-add_executable(unlimited_svg_unit_tests
+add_executable(vectorpaste_unit_tests
     api_messages_test.cc
     config_test.cc
     image_decoder_test.cc
@@ -19,15 +19,15 @@ add_executable(unlimited_svg_unit_tests
     quality_metrics_test.cc
     svg_evaluator_test.cc
     text_stream_test.cc)
-target_link_libraries(unlimited_svg_unit_tests PRIVATE unlimited_svg_core GTest::gtest_main)
-unlimited_svg_set_warnings(unlimited_svg_unit_tests)
-gtest_discover_tests(unlimited_svg_unit_tests DISCOVERY_MODE PRE_TEST)
+target_link_libraries(vectorpaste_unit_tests PRIVATE vectorpaste_core GTest::gtest_main)
+vectorpaste_set_warnings(vectorpaste_unit_tests)
+gtest_discover_tests(vectorpaste_unit_tests DISCOVERY_MODE PRE_TEST)
 
 # --- smoke tests of the executable (no model needed) ----------------------------
-set(server $<TARGET_FILE:unlimited-svg-server>)
+set(server $<TARGET_FILE:vectorpaste-server>)
 
 add_test(NAME smoke.help COMMAND ${server} --help)
-set_tests_properties(smoke.help PROPERTIES PASS_REGULAR_EXPRESSION "UNLIMITED_SVG_MODEL")
+set_tests_properties(smoke.help PROPERTIES PASS_REGULAR_EXPRESSION "VECTORPASTE_MODEL")
 
 add_test(NAME smoke.unknown_option COMMAND ${server} --no-such-option)
 set_tests_properties(smoke.unknown_option PROPERTIES WILL_FAIL TRUE)

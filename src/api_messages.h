@@ -1,8 +1,8 @@
 // JSON messages of the HTTP API. /api/convert answers with NDJSON: one status
 // line, any number of text lines, then a summary or an error line.
 
-#ifndef UNLIMITED_SVG_API_MESSAGES_H_
-#define UNLIMITED_SVG_API_MESSAGES_H_
+#ifndef VECTORPASTE_API_MESSAGES_H_
+#define VECTORPASTE_API_MESSAGES_H_
 
 #include <filesystem>
 #include <optional>
@@ -13,7 +13,7 @@
 #include "conversion_types.h"
 #include "svg_evaluator.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // {"status":"running"} or {"status":"queued"} (another conversion runs).
 [[nodiscard]] std::string StatusLine(bool engine_busy);
@@ -46,6 +46,6 @@ namespace unlimited_svg {
 [[nodiscard]] Result<Temperature> ParseTemperatureParameter(
     const std::optional<std::string>& text);
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_API_MESSAGES_H_
+#endif  // VECTORPASTE_API_MESSAGES_H_

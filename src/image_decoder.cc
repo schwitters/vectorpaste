@@ -11,7 +11,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 constexpr int kRgbaChannels = 4;
@@ -83,4 +83,4 @@ Result<RgbImage> DecodeImageOnWhite(std::string_view bytes) {
   return image;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

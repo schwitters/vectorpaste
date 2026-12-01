@@ -1,15 +1,15 @@
 cmake_minimum_required(VERSION 3.28)
-project(unlimited-svg-server LANGUAGES C CXX)
+project(vectorpaste-server LANGUAGES C CXX)
 
 if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-option(UNLIMITED_SVG_STATIC "Link llama.cpp statically into a single executable" ON)
-option(UNLIMITED_SVG_BUILD_TESTS "Build unit and smoke tests" ON)
-option(UNLIMITED_SVG_BUILD_LLAMA_TOOLS "Also build llama.cpp tools such as llama-quantize" OFF)
+option(VECTORPASTE_STATIC "Link llama.cpp statically into a single executable" ON)
+option(VECTORPASTE_BUILD_TESTS "Build unit and smoke tests" ON)
+option(VECTORPASTE_BUILD_LLAMA_TOOLS "Also build llama.cpp tools such as llama-quantize" OFF)
 
-if (UNLIMITED_SVG_STATIC)
+if (VECTORPASTE_STATIC)
     set(BUILD_SHARED_LIBS OFF)
     if (MINGW)
         set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static")
@@ -46,8 +46,8 @@ FetchContent_Declare(llama_cpp
     EXCLUDE_FROM_ALL)
 
 # llama.cpp: only the core libraries and libmtmd
-set(LLAMA_BUILD_COMMON   ${UNLIMITED_SVG_BUILD_LLAMA_TOOLS} CACHE BOOL "" FORCE)
-set(LLAMA_BUILD_TOOLS    ${UNLIMITED_SVG_BUILD_LLAMA_TOOLS} CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_COMMON   ${VECTORPASTE_BUILD_LLAMA_TOOLS} CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS    ${VECTORPASTE_BUILD_LLAMA_TOOLS} CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER   OFF CACHE BOOL "" FORCE)
@@ -100,7 +100,7 @@ add_custom_command(
     COMMENT "Embedding web/index.html")
 
 # --- project targets ----------------------------------------------------------
-function(unlimited_svg_set_warnings target)
+function(vectorpaste_set_warnings target)
     if (MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive-)
     else()
@@ -112,7 +112,7 @@ function(unlimited_svg_set_warnings target)
 endfunction()
 
 # Logic without llama.cpp dependencies; linked by the server and the tests.
-add_library(unlimited_svg_core STATIC
+add_library(vectorpaste_core STATIC
     src/api_messages.cc
     src/config.cc
     src/conversion_types.cc
@@ -123,29 +123,29 @@ add_library(unlimited_svg_core STATIC
     src/svg_evaluator.cc
     src/svg_rasterizer.cc
     src/text_stream.cc)
-target_include_directories(unlimited_svg_core PUBLIC src)
-target_compile_features(unlimited_svg_core PUBLIC cxx_std_20)
-target_link_libraries(unlimited_svg_core PUBLIC nlohmann_json::nlohmann_json PRIVATE lunasvg::lunasvg)
+target_include_directories(vectorpaste_core PUBLIC src)
+target_compile_features(vectorpaste_core PUBLIC cxx_std_20)
+target_link_libraries(vectorpaste_core PUBLIC nlohmann_json::nlohmann_json PRIVATE lunasvg::lunasvg)
 # stb_image.h comes with llama.cpp (vendor/stb); included as a system header so
 # its internal warnings do not drown the project's own.
 get_target_property(STB_INCLUDE_DIRS vendor::stb INTERFACE_INCLUDE_DIRECTORIES)
-target_include_directories(unlimited_svg_core SYSTEM PRIVATE ${STB_INCLUDE_DIRS})
-unlimited_svg_set_warnings(unlimited_svg_core)
+target_include_directories(vectorpaste_core SYSTEM PRIVATE ${STB_INCLUDE_DIRS})
+vectorpaste_set_warnings(vectorpaste_core)
 
-add_executable(unlimited-svg-server
+add_executable(vectorpaste-server
     src/main.cc
     src/http_server.cc
     src/svg_engine.cc
     "${WEB_HEADER}")
-target_include_directories(unlimited-svg-server PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(unlimited-svg-server PRIVATE unlimited_svg_core llama mtmd httplib::httplib)
+target_include_directories(vectorpaste-server PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_link_libraries(vectorpaste-server PRIVATE vectorpaste_core llama mtmd httplib::httplib)
 if (WIN32)
-    target_link_libraries(unlimited-svg-server PRIVATE ws2_32)
+    target_link_libraries(vectorpaste-server PRIVATE ws2_32)
 endif()
-unlimited_svg_set_warnings(unlimited-svg-server)
+vectorpaste_set_warnings(vectorpaste-server)
 
 # --- tests --------------------------------------------------------------------
-if (UNLIMITED_SVG_BUILD_TESTS)
+if (VECTORPASTE_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()

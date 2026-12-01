@@ -14,7 +14,7 @@
 #include "svg_evaluator.h"
 #include "web_index.h"  // generated: kWebIndexHtml, kWebIndexHtmlSize
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 // Uploads larger than this are rejected (a 2048x2048 PNG is far smaller).
@@ -258,4 +258,4 @@ Status RunHttpServer(const ServerConfig& config, SvgEngine& engine) {
   return Status::Ok();
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

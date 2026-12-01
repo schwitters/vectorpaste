@@ -6,7 +6,7 @@
 
 #include <gtest/gtest.h>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 // Test doubles for the environment and the file system.
@@ -63,7 +63,7 @@ TEST_F(ConfigTest, LoopDetectionOption) {
   EXPECT_EQ(Load(WithRequired({"--loop-min-bytes", "0"})).value().config
                 .loop_min_bytes,
             0U);
-  environment_ = {{"UNLIMITED_SVG_LOOP_MIN_BYTES", "2048"}};
+  environment_ = {{"VECTORPASTE_LOOP_MIN_BYTES", "2048"}};
   EXPECT_EQ(Load(kRequired).value().config.loop_min_bytes, 2048U);
   EXPECT_FALSE(Load(WithRequired({"--loop-min-bytes", "100000"})).ok());
 }
@@ -91,11 +91,11 @@ TEST_F(ConfigTest, HelpWinsOverEverythingElse) {
 }
 
 TEST_F(ConfigTest, EnvironmentVariables) {
-  environment_ = {{"UNLIMITED_SVG_MODEL", "env-model.gguf"},
-                  {"UNLIMITED_SVG_MMPROJ", "env-mmproj.gguf"},
-                  {"UNLIMITED_SVG_PORT", "1234"},
-                  {"UNLIMITED_SVG_GPU_LAYERS", "12"},
-                  {"UNLIMITED_SVG_VERBOSE", "yes"}};
+  environment_ = {{"VECTORPASTE_MODEL", "env-model.gguf"},
+                  {"VECTORPASTE_MMPROJ", "env-mmproj.gguf"},
+                  {"VECTORPASTE_PORT", "1234"},
+                  {"VECTORPASTE_GPU_LAYERS", "12"},
+                  {"VECTORPASTE_VERBOSE", "yes"}};
   const auto loaded = Load({});
   ASSERT_TRUE(loaded.ok()) << loaded.error().message();
   EXPECT_EQ(loaded.value().config.model_path, "env-model.gguf");
@@ -108,9 +108,9 @@ TEST_F(ConfigTest, PrecedenceFileThenEnvironmentThenCommandLine) {
   files_["conf/server.json"] =
       R"({"model": "file-model.gguf", "mmproj": "/abs/mmproj.gguf",
           "port": 1111, "host": "10.0.0.1", "threads": 3, "verbose": true})";
-  environment_ = {{"UNLIMITED_SVG_CONFIG", "conf/server.json"},
-                  {"UNLIMITED_SVG_PORT", "2222"},
-                  {"UNLIMITED_SVG_HOST", "10.0.0.2"}};
+  environment_ = {{"VECTORPASTE_CONFIG", "conf/server.json"},
+                  {"VECTORPASTE_PORT", "2222"},
+                  {"VECTORPASTE_HOST", "10.0.0.2"}};
   const auto loaded = Load({"--port", "3333"});
   ASSERT_TRUE(loaded.ok()) << loaded.error().message();
   const ServerConfig& config = loaded.value().config;
@@ -126,7 +126,7 @@ TEST_F(ConfigTest, PrecedenceFileThenEnvironmentThenCommandLine) {
 TEST_F(ConfigTest, ConfigOptionBeatsConfigEnvironment) {
   files_["a.json"] = R"({"port": 1111})";
   files_["b.json"] = R"({"port": 2222})";
-  environment_ = {{"UNLIMITED_SVG_CONFIG", "a.json"}};
+  environment_ = {{"VECTORPASTE_CONFIG", "a.json"}};
   const auto loaded = Load(WithRequired({"--config", "b.json"}));
   ASSERT_TRUE(loaded.ok()) << loaded.error().message();
   EXPECT_EQ(loaded.value().config.port, 2222);
@@ -167,10 +167,10 @@ TEST_F(ConfigTest, RejectsInvalidHost) {
 }
 
 TEST_F(ConfigTest, InvalidEnvironmentValueNamesTheVariable) {
-  environment_ = {{"UNLIMITED_SVG_VERBOSE", "maybe"}};
+  environment_ = {{"VECTORPASTE_VERBOSE", "maybe"}};
   const auto loaded = Load(kRequired);
   ASSERT_FALSE(loaded.ok());
-  EXPECT_NE(loaded.error().message().find("UNLIMITED_SVG_VERBOSE"),
+  EXPECT_NE(loaded.error().message().find("VECTORPASTE_VERBOSE"),
             std::string::npos);
 }
 
@@ -201,14 +201,14 @@ TEST(ValidateModelFilesTest, ReportsMissingFiles) {
 TEST(UsageTextTest, ListsEveryOptionWithItsEnvironmentVariable) {
   const std::string usage = UsageText("server");
   for (const char* expected :
-       {"--config", "UNLIMITED_SVG_CONFIG", "--model", "UNLIMITED_SVG_MODEL",
+       {"--config", "VECTORPASTE_CONFIG", "--model", "VECTORPASTE_MODEL",
         "--mmproj", "--host", "--port", "--gpu-layers",
-        "UNLIMITED_SVG_GPU_LAYERS", "--context-size", "--max-tokens",
-        "--threads", "--loop-min-bytes", "UNLIMITED_SVG_LOOP_MIN_BYTES",
+        "VECTORPASTE_GPU_LAYERS", "--context-size", "--max-tokens",
+        "--threads", "--loop-min-bytes", "VECTORPASTE_LOOP_MIN_BYTES",
         "--verbose", "--help"}) {
     EXPECT_NE(usage.find(expected), std::string::npos) << expected;
   }
 }
 
 }  // namespace
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

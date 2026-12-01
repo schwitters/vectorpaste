@@ -1,7 +1,7 @@
 // Decoding of uploaded raster images.
 
-#ifndef UNLIMITED_SVG_IMAGE_DECODER_H_
-#define UNLIMITED_SVG_IMAGE_DECODER_H_
+#ifndef VECTORPASTE_IMAGE_DECODER_H_
+#define VECTORPASTE_IMAGE_DECODER_H_
 
 #include <cstdint>
 #include <string_view>
@@ -9,7 +9,7 @@
 
 #include "status.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // 8-bit RGB image, rows top to bottom, 3 bytes per pixel, no padding.
 struct RgbImage {
@@ -26,6 +26,6 @@ inline constexpr std::uint32_t kMaxImageEdge = 16384;
 // pipeline does, so transparent areas do not turn black.
 [[nodiscard]] Result<RgbImage> DecodeImageOnWhite(std::string_view bytes);
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_IMAGE_DECODER_H_
+#endif  // VECTORPASTE_IMAGE_DECODER_H_

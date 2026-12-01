@@ -1,7 +1,7 @@
 // Rates a generated SVG against the input image it was made from.
 
-#ifndef UNLIMITED_SVG_SVG_EVALUATOR_H_
-#define UNLIMITED_SVG_SVG_EVALUATOR_H_
+#ifndef VECTORPASTE_SVG_EVALUATOR_H_
+#define VECTORPASTE_SVG_EVALUATOR_H_
 
 #include <chrono>
 #include <cstdint>
@@ -15,7 +15,7 @@
 #include "status.h"
 #include "svg_rasterizer.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // Long edge of the common grid both images are compared on.
 inline constexpr std::uint32_t kEvaluationLongEdge = 1024;
@@ -47,6 +47,6 @@ struct SvgEvaluation {
 [[nodiscard]] std::optional<std::string> CompleteSvgMarkup(
     std::string_view text);
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_SVG_EVALUATOR_H_
+#endif  // VECTORPASTE_SVG_EVALUATOR_H_

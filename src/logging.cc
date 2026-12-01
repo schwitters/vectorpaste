@@ -7,7 +7,7 @@
 #include <mutex>
 #include <string>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 // Process-wide logger state, only reachable through the functions below.
@@ -69,4 +69,4 @@ void LogLibraryOutput(LogLevel level, std::string_view text) {
   std::fwrite(text.data(), 1, text.size(), stderr);
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

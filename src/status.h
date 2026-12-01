@@ -1,14 +1,14 @@
 // Explicit error handling without exceptions: Error, Status and Result<T>.
 
-#ifndef UNLIMITED_SVG_STATUS_H_
-#define UNLIMITED_SVG_STATUS_H_
+#ifndef VECTORPASTE_STATUS_H_
+#define VECTORPASTE_STATUS_H_
 
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 enum class ErrorCode {
   kInvalidArgument,  // bad configuration, request or input data
@@ -84,6 +84,6 @@ class [[nodiscard]] Result {
   std::variant<T, Error> data_;
 };
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_STATUS_H_
+#endif  // VECTORPASTE_STATUS_H_

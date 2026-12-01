@@ -4,7 +4,7 @@
 
 #include "test_images.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 using testing::kBlack;
@@ -55,4 +55,4 @@ TEST(ResizeImageTest, ShrinkingAverages) {
 }
 
 }  // namespace
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

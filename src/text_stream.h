@@ -1,14 +1,14 @@
 // Helpers for streaming generated SVG text.
 
-#ifndef UNLIMITED_SVG_TEXT_STREAM_H_
-#define UNLIMITED_SVG_TEXT_STREAM_H_
+#ifndef VECTORPASTE_TEXT_STREAM_H_
+#define VECTORPASTE_TEXT_STREAM_H_
 
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // Length of the longest prefix of `text` that does not end inside a UTF-8
 // multi-byte sequence. Tokens may split a character, so only this prefix may
@@ -59,6 +59,6 @@ class RepetitionDetector {
   std::string tail_;
 };
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_TEXT_STREAM_H_
+#endif  // VECTORPASTE_TEXT_STREAM_H_

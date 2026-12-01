@@ -1,12 +1,12 @@
 // Central logging abstraction. All diagnostics of the application go through
 // these functions; the backend (currently stderr) is an implementation detail.
 
-#ifndef UNLIMITED_SVG_LOGGING_H_
-#define UNLIMITED_SVG_LOGGING_H_
+#ifndef VECTORPASTE_LOGGING_H_
+#define VECTORPASTE_LOGGING_H_
 
 #include <string_view>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 enum class LogLevel { kDebug, kInfo, kWarning, kError };
 
@@ -32,6 +32,6 @@ inline void LogError(std::string_view message) {
   Log(LogLevel::kError, message);
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_LOGGING_H_
+#endif  // VECTORPASTE_LOGGING_H_

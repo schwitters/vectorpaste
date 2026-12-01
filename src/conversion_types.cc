@@ -4,7 +4,7 @@
 #include <sstream>
 #include <string>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 std::string FormatNumber(float value) {
@@ -28,4 +28,4 @@ double ConversionSummary::TokensPerSecond() const {
   return seconds > 0.0 ? generated_tokens / seconds : 0.0;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

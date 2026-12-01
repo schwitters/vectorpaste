@@ -1,13 +1,13 @@
 // Basic operations on RgbImage: geometry, cropping and resampling.
 
-#ifndef UNLIMITED_SVG_IMAGE_OPS_H_
-#define UNLIMITED_SVG_IMAGE_OPS_H_
+#ifndef VECTORPASTE_IMAGE_OPS_H_
+#define VECTORPASTE_IMAGE_OPS_H_
 
 #include <cstdint>
 
 #include "image_decoder.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 struct PixelRect {
   std::uint32_t x = 0;
@@ -33,6 +33,6 @@ struct PixelRect {
 [[nodiscard]] RgbImage ResizeImage(const RgbImage& image, std::uint32_t width,
                                    std::uint32_t height);
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_IMAGE_OPS_H_
+#endif  // VECTORPASTE_IMAGE_OPS_H_

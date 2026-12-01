@@ -1,7 +1,7 @@
 // Rendering of SVG markup to raster images (lunasvg).
 
-#ifndef UNLIMITED_SVG_SVG_RASTERIZER_H_
-#define UNLIMITED_SVG_SVG_RASTERIZER_H_
+#ifndef VECTORPASTE_SVG_RASTERIZER_H_
+#define VECTORPASTE_SVG_RASTERIZER_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +11,7 @@
 #include "image_decoder.h"
 #include "status.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // Upper bound for evaluated SVG markup.
 inline constexpr std::size_t kMaxSvgBytes = 8U * 1024U * 1024U;
@@ -49,6 +49,6 @@ class SvgDocument {
   std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_SVG_RASTERIZER_H_
+#endif  // VECTORPASTE_SVG_RASTERIZER_H_

@@ -6,7 +6,7 @@
 
 #include "test_images.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 using testing::FillRect;
@@ -173,4 +173,4 @@ TEST(SrgbToLabTest, WhiteAndBlack) {
 }
 
 }  // namespace
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

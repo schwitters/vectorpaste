@@ -1,8 +1,8 @@
 // Server configuration: defaults, optional JSON config file, environment
 // variables and command line, in this order of increasing precedence.
 
-#ifndef UNLIMITED_SVG_CONFIG_H_
-#define UNLIMITED_SVG_CONFIG_H_
+#ifndef VECTORPASTE_CONFIG_H_
+#define VECTORPASTE_CONFIG_H_
 
 #include <cstdint>
 #include <filesystem>
@@ -14,11 +14,11 @@
 
 #include "status.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
-// Every option --foo-bar maps to the environment variable UNLIMITED_SVG_FOO_BAR
+// Every option --foo-bar maps to the environment variable VECTORPASTE_FOO_BAR
 // and to the key "foo-bar" in the JSON config file.
-inline constexpr std::string_view kEnvironmentPrefix = "UNLIMITED_SVG_";
+inline constexpr std::string_view kEnvironmentPrefix = "VECTORPASTE_";
 
 struct ServerConfig {
   std::filesystem::path model_path;
@@ -48,7 +48,7 @@ using TextFileReader =
     std::function<Result<std::string>(const std::filesystem::path& path)>;
 
 // Builds and validates the configuration. `arguments` excludes the program
-// name. The config file is taken from --config or UNLIMITED_SVG_CONFIG;
+// name. The config file is taken from --config or VECTORPASTE_CONFIG;
 // relative paths inside it are resolved against the file's directory.
 [[nodiscard]] Result<LoadedConfig> LoadConfig(
     const std::vector<std::string>& arguments, const EnvironmentLookup& env,
@@ -63,6 +63,6 @@ using TextFileReader =
 
 [[nodiscard]] std::string UsageText(std::string_view program_name);
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_CONFIG_H_
+#endif  // VECTORPASTE_CONFIG_H_

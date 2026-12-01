@@ -1,7 +1,7 @@
 // Value types shared by the inference engine and the HTTP API.
 
-#ifndef UNLIMITED_SVG_CONVERSION_TYPES_H_
-#define UNLIMITED_SVG_CONVERSION_TYPES_H_
+#ifndef VECTORPASTE_CONVERSION_TYPES_H_
+#define VECTORPASTE_CONVERSION_TYPES_H_
 
 #include <chrono>
 #include <cstddef>
@@ -11,7 +11,7 @@
 
 #include "status.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // Sampling temperature; 0 means greedy (deterministic) decoding.
 class Temperature {
@@ -50,6 +50,6 @@ struct ConversionSummary {
 // Returning false aborts the conversion.
 using PieceSink = std::function<bool(std::string_view piece)>;
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_CONVERSION_TYPES_H_
+#endif  // VECTORPASTE_CONVERSION_TYPES_H_

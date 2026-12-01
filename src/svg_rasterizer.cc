@@ -6,7 +6,7 @@
 
 #include <lunasvg.h>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 constexpr std::uint32_t kOpaqueWhiteRgba = 0xFFFFFFFFU;
@@ -110,4 +110,4 @@ Result<RgbImage> SvgDocument::RenderOnWhite(std::uint32_t width,
   return image;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

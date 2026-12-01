@@ -9,20 +9,20 @@
 //   POST /api/evaluate multipart/form-data: "image" + "svg"; response =
 //                      quality metrics (JSON)
 
-#ifndef UNLIMITED_SVG_HTTP_SERVER_H_
-#define UNLIMITED_SVG_HTTP_SERVER_H_
+#ifndef VECTORPASTE_HTTP_SERVER_H_
+#define VECTORPASTE_HTTP_SERVER_H_
 
 #include "config.h"
 #include "status.h"
 #include "svg_engine.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 // Binds to config.host:config.port and serves until the process ends.
 // `engine` must outlive the call.
 [[nodiscard]] Status RunHttpServer(const ServerConfig& config,
                                    SvgEngine& engine);
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_HTTP_SERVER_H_
+#endif  // VECTORPASTE_HTTP_SERVER_H_

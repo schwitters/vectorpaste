@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 constexpr std::string_view kSvgStart = "<svg";
@@ -125,4 +125,4 @@ Result<SvgEvaluation> EvaluateSvg(const RgbImage& input,
   return evaluation;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

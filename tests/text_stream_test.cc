@@ -4,7 +4,7 @@
 
 #include <gtest/gtest.h>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 TEST(Utf8CompletePrefixLengthTest, AsciiIsAlwaysComplete) {
@@ -116,4 +116,4 @@ TEST(RepetitionDetectorTest, ZeroDisablesDetection) {
 }
 
 }  // namespace
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

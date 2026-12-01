@@ -1,8 +1,8 @@
 // Image-to-SVG inference with baidu/Unlimited-SVG on top of llama.cpp
 // (libllama for the language model, libmtmd for the vision encoder).
 
-#ifndef UNLIMITED_SVG_SVG_ENGINE_H_
-#define UNLIMITED_SVG_SVG_ENGINE_H_
+#ifndef VECTORPASTE_SVG_ENGINE_H_
+#define VECTORPASTE_SVG_ENGINE_H_
 
 #include <atomic>
 #include <cstdint>
@@ -14,7 +14,7 @@
 #include "image_decoder.h"
 #include "status.h"
 
-namespace unlimited_svg {
+namespace vectorpaste {
 
 struct EngineOptions {
   std::filesystem::path model_path;
@@ -63,6 +63,6 @@ class SvgEngine {
   std::atomic<bool> busy_{false};
 };
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
 
-#endif  // UNLIMITED_SVG_SVG_ENGINE_H_
+#endif  // VECTORPASTE_SVG_ENGINE_H_

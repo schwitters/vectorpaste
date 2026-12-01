@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares Unlimited-SVG servers (e.g. BF16 vs. Q8_0) on an image corpus.
+"""Compares vectorpaste servers (e.g. BF16 vs. Q8_0) on an image corpus.
 
 Every image is sent to every server through the REST API
 (POST /api/convert?evaluate=true); the quality metrics computed by the server

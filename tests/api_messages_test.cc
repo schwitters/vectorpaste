@@ -5,7 +5,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 nlohmann::json ParseLine(const std::string& line) {
@@ -140,4 +140,4 @@ TEST(ParseTemperatureParameterTest, RejectsInvalidValues) {
 }
 
 }  // namespace
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

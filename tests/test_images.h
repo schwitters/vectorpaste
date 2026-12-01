@@ -1,7 +1,7 @@
 // Helpers to build synthetic RGB test images.
 
-#ifndef UNLIMITED_SVG_TESTS_TEST_IMAGES_H_
-#define UNLIMITED_SVG_TESTS_TEST_IMAGES_H_
+#ifndef VECTORPASTE_TESTS_TEST_IMAGES_H_
+#define VECTORPASTE_TESTS_TEST_IMAGES_H_
 
 #include <array>
 #include <cstddef>
@@ -10,7 +10,7 @@
 #include "image_decoder.h"
 #include "image_ops.h"
 
-namespace unlimited_svg::testing {
+namespace vectorpaste::testing {
 
 using Rgb = std::array<std::uint8_t, 3>;
 inline constexpr Rgb kWhite = {255, 255, 255};
@@ -49,6 +49,6 @@ inline Rgb PixelAt(const RgbImage& image, std::uint32_t x, std::uint32_t y) {
   return {pixel[0], pixel[1], pixel[2]};
 }
 
-}  // namespace unlimited_svg::testing
+}  // namespace vectorpaste::testing
 
-#endif  // UNLIMITED_SVG_TESTS_TEST_IMAGES_H_
+#endif  // VECTORPASTE_TESTS_TEST_IMAGES_H_

@@ -1,12 +1,16 @@
-# Unlimited-SVG – local web UI (C++)
+# vectorpaste
 
-A small C++ server with a web UI: paste a raster image (Ctrl+V, drag & drop or open a file) and
-the model [baidu/Unlimited-SVG](https://huggingface.co/baidu/Unlimited-SVG) turns it into an SVG.
+Local web UI and REST server (C++) for the image-to-SVG model
+[baidu/Unlimited-SVG](https://huggingface.co/baidu/Unlimited-SVG): paste a raster image (Ctrl+V,
+drag & drop or open a file) and get an SVG back.
+
+This is an independent project; it is not affiliated with Baidu. The model itself, its weights and
+its license come from the model authors.
 Inference runs on [llama.cpp](https://github.com/ggml-org/llama.cpp) (`libllama` + `libmtmd`).
 Python is only needed once, to convert the model weights.
 
 ```
-Browser (web/index.html)                    unlimited-svg-server (C++)
+Browser (web/index.html)                    vectorpaste-server (C++)
   paste image → canvas                        cpp-httplib (HTTP, Windows/Linux/macOS)
   alpha on white, max. 2048 px ── PNG ──►     stb_image → mtmd: one 2048×2048 view → 1024 image tokens
   live preview, repair, delta ◄─ NDJSON ─     llama: prompt "<image> SVG:", tokens are streamed
@@ -87,6 +91,11 @@ reference, without flash attention only ~2 %.
 
 Requirements: CMake ≥ 3.28, a C++20 compiler, Git, internet access for the first configure.
 
+```bash
+git clone https://github.com/schwitters/vectorpaste.git
+cd vectorpaste
+```
+
 ### Linux
 
 ```bash
@@ -122,8 +131,8 @@ ctest --test-dir build -C Release
 With vcpkg, add `-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake`; installed
 ports (`cpp-httplib`, `nlohmann-json`, `lunasvg`, `gtest`) are then used instead of downloads.
 
-Result: `build\bin\Release\unlimited-svg-server.exe`, statically linked by default
-(`UNLIMITED_SVG_STATIC=ON`). With CUDA the executable additionally needs the CUDA runtime DLLs
+Result: `build\bin\Release\vectorpaste-server.exe`, statically linked by default
+(`VECTORPASTE_STATIC=ON`). With CUDA the executable additionally needs the CUDA runtime DLLs
 (`cudart64_*.dll`, `cublas64_*.dll`, `cublasLt64_*.dll`) at run time.
 A MinGW cross build for Windows (CPU only) was tested on Linux; the MSVC build was not tested.
 
@@ -131,9 +140,9 @@ A MinGW cross build for Windows (CPU only) was tested on Linux; the MSVC build w
 
 | Option | Default | |
 |---|---|---|
-| `UNLIMITED_SVG_STATIC` | `ON` | Link llama.cpp statically into one executable |
-| `UNLIMITED_SVG_BUILD_TESTS` | `ON` | Unit and smoke tests |
-| `UNLIMITED_SVG_BUILD_LLAMA_TOOLS` | `OFF` | Also build llama.cpp tools such as `llama-quantize` |
+| `VECTORPASTE_STATIC` | `ON` | Link llama.cpp statically into one executable |
+| `VECTORPASTE_BUILD_TESTS` | `ON` | Unit and smoke tests |
+| `VECTORPASTE_BUILD_LLAMA_TOOLS` | `OFF` | Also build llama.cpp tools such as `llama-quantize` |
 
 ## 2. Get and convert the model (once)
 
@@ -160,7 +169,7 @@ mkdir -p gguf
 .venv-convert/bin/python $L/convert_hf_to_gguf.py model --mmproj --outtype bf16 --outfile gguf/unlimited-svg-mmproj-bf16.gguf
 
 # 3. optional: quantize the language model to Q8_0 (see "BF16 or Q8_0" below)
-cmake -B build -DUNLIMITED_SVG_BUILD_LLAMA_TOOLS=ON && cmake --build build --target llama-quantize -j
+cmake -B build -DVECTORPASTE_BUILD_LLAMA_TOOLS=ON && cmake --build build --target llama-quantize -j
 build/bin/llama-quantize gguf/unlimited-svg-bf16.gguf gguf/unlimited-svg-q8_0.gguf Q8_0
 ```
 
@@ -177,7 +186,7 @@ mkdir gguf
 .venv-convert\Scripts\python %L%\convert_hf_to_gguf.py model --outtype bf16 --outfile gguf\unlimited-svg-bf16.gguf
 .venv-convert\Scripts\python %L%\convert_hf_to_gguf.py model --mmproj --outtype bf16 --outfile gguf\unlimited-svg-mmproj-bf16.gguf
 
-cmake -B build -DUNLIMITED_SVG_BUILD_LLAMA_TOOLS=ON && cmake --build build --config Release --target llama-quantize
+cmake -B build -DVECTORPASTE_BUILD_LLAMA_TOOLS=ON && cmake --build build --config Release --target llama-quantize
 build\bin\Release\llama-quantize gguf\unlimited-svg-bf16.gguf gguf\unlimited-svg-q8_0.gguf Q8_0
 ```
 
@@ -214,7 +223,7 @@ The model is published by Baidu under the MIT license (see `model/LICENSE` after
 ## 3. Run
 
 ```bash
-build/bin/unlimited-svg-server --model gguf/unlimited-svg-q8_0.gguf --mmproj gguf/unlimited-svg-mmproj-bf16.gguf
+build/bin/vectorpaste-server --model gguf/unlimited-svg-q8_0.gguf --mmproj gguf/unlimited-svg-mmproj-bf16.gguf
 # → ready: open http://127.0.0.1:8765/ in your browser
 ```
 
@@ -223,17 +232,17 @@ Precedence: defaults < config file < environment < command line.
 
 | Option | Environment variable | Default | |
 |---|---|---|---|
-| `--config FILE` | `UNLIMITED_SVG_CONFIG` | – | JSON config file (see below) |
-| `--model FILE`, `-m` | `UNLIMITED_SVG_MODEL` | – | Language model GGUF (required) |
-| `--mmproj FILE` | `UNLIMITED_SVG_MMPROJ` | – | Vision projector GGUF (required) |
-| `--host ADDR` | `UNLIMITED_SVG_HOST` | `127.0.0.1` | `0.0.0.0` makes the server reachable from the whole network (there is no authentication!) |
-| `--port N` | `UNLIMITED_SVG_PORT` | `8765` | |
-| `--gpu-layers N`, `-ngl` | `UNLIMITED_SVG_GPU_LAYERS` | `99` | Layers on the GPU, `0` = CPU only |
-| `--context-size N`, `-c` | `UNLIMITED_SVG_CONTEXT_SIZE` | `32768` | Context size in tokens (≥ 2048) |
-| `--max-tokens N`, `-n` | `UNLIMITED_SVG_MAX_TOKENS` | `30000` | Maximum generated tokens per image |
-| `--threads N`, `-t` | `UNLIMITED_SVG_THREADS` | `0` (automatic) | CPU threads |
-| `--loop-min-bytes N` | `UNLIMITED_SVG_LOOP_MIN_BYTES` | `512` | Stop when the output repeats itself over N bytes, `0` = off (see below) |
-| `--verbose`, `-v` | `UNLIMITED_SVG_VERBOSE` | off | Verbose logging including llama.cpp output |
+| `--config FILE` | `VECTORPASTE_CONFIG` | – | JSON config file (see below) |
+| `--model FILE`, `-m` | `VECTORPASTE_MODEL` | – | Language model GGUF (required) |
+| `--mmproj FILE` | `VECTORPASTE_MMPROJ` | – | Vision projector GGUF (required) |
+| `--host ADDR` | `VECTORPASTE_HOST` | `127.0.0.1` | `0.0.0.0` makes the server reachable from the whole network (there is no authentication!) |
+| `--port N` | `VECTORPASTE_PORT` | `8765` | |
+| `--gpu-layers N`, `-ngl` | `VECTORPASTE_GPU_LAYERS` | `99` | Layers on the GPU, `0` = CPU only |
+| `--context-size N`, `-c` | `VECTORPASTE_CONTEXT_SIZE` | `32768` | Context size in tokens (≥ 2048) |
+| `--max-tokens N`, `-n` | `VECTORPASTE_MAX_TOKENS` | `30000` | Maximum generated tokens per image |
+| `--threads N`, `-t` | `VECTORPASTE_THREADS` | `0` (automatic) | CPU threads |
+| `--loop-min-bytes N` | `VECTORPASTE_LOOP_MIN_BYTES` | `512` | Stop when the output repeats itself over N bytes, `0` = off (see below) |
+| `--verbose`, `-v` | `VECTORPASTE_VERBOSE` | off | Verbose logging including llama.cpp output |
 
 Config file example; the keys are the long option names, and relative paths are resolved against
 the file's directory:
@@ -343,7 +352,7 @@ browser's HTML parser can repair is reported as `quality_error`.
 ### Comparing models
 
 ```bash
-build/bin/unlimited-svg-server --model gguf/unlimited-svg-q8_0.gguf --mmproj gguf/unlimited-svg-mmproj-bf16.gguf --port 8766 &
+build/bin/vectorpaste-server --model gguf/unlimited-svg-q8_0.gguf --mmproj gguf/unlimited-svg-mmproj-bf16.gguf --port 8766 &
 python tools/compare_models.py --corpus test/corpus \
     --server BF16=http://127.0.0.1:8765 --server Q8_0=http://127.0.0.1:8766 --out test/compare
 ```

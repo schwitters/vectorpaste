@@ -7,7 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 using Json = nlohmann::json;
@@ -142,4 +142,4 @@ Result<Temperature> ParseTemperatureParameter(
   return Temperature::Create(value);
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste

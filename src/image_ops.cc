@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstddef>
 
-namespace unlimited_svg {
+namespace vectorpaste {
 namespace {
 
 constexpr std::size_t kChannels = 3;
@@ -99,4 +99,4 @@ RgbImage ResizeImage(const RgbImage& image, std::uint32_t width,
   return result;
 }
 
-}  // namespace unlimited_svg
+}  // namespace vectorpaste
